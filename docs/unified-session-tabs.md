@@ -38,14 +38,22 @@ da janela principal.
 A barra flutuante remota tem um botão direto de transferência de arquivos,
 imediatamente antes do chat; o menu de controles não repete essa opção.
 O botão preserva o token da conexão e abre/seleciona a aba de arquivos do destino.
-Uma sessão aceita por clique não tem senha: o token leva só o ID aleatório da sessão.
-O host BGDesk autoriza transferência de arquivos, câmera, terminal ou túnel TCP/RDP
-abertos pela sessão (botão de arquivos ou menu da sessão) quando chegam com o
-mesmo controlador (ID e nome) e o mesmo ID de sessão, enquanto a sessão remota
-estiver conectada e autorizada (`is_opened_from_live_remote_session`). Não há novo aceite.
-A permissão de cada tipo continua sendo verificada antes, e a conexão aparece no
-gerenciador de conexões. O terminal de administrador ainda pede as credenciais do
-sistema. Encerrada a sessão remota, o ID não autoriza mais nada.
+Uma sessão aceita por clique não tem senha. Ao autorizar uma sessão remota em
+canal criptografado, o host BGDesk gera um segredo aleatório (`SessionGrant`, 32
+bytes) e o envia na resposta de login (`bgdesk_session_grant`, campo 1000). O
+segredo vai no token da sessão. Transferência de arquivos, câmera, terminal ou túnel
+TCP/RDP abertos pela sessão (botão de arquivos ou menu) o enviam no login. O host
+autoriza sem novo aceite (`live_remote_session_auth`) somente quando:
+- a nova conexão também é criptografada;
+- controlador, ID de sessão e segredo correspondem a uma sessão remota ainda
+  conectada e autorizada;
+- essa sessão está com teclado habilitado e, para arquivos, com arquivos habilitados
+  no gerenciador de conexões. Desligar esses botões volta a exigir o aceite normal.
+O ID de sessão sozinho não basta, pois aparece na auditoria. A permissão de cada tipo
+continua sendo verificada antes, a auditoria registra o método de autenticação da
+sessão de origem e a conexão aparece no gerenciador. O terminal de administrador
+ainda pede credenciais do sistema. Acesso direto por IP sem criptografia não gera
+segredo. Encerrada a sessão remota, o segredo deixa de valer.
 O host precisa estar nesta revisão; hosts anteriores pedem o aceite como antes.
 Uma aba de sessão registra a aba selecionada quando a conexão foi iniciada.
 Se ela fechar sem nunca ter conectado (falha da nova conexão confirmada com OK,

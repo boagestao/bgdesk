@@ -381,6 +381,8 @@ pub struct Connection {
     clipboard: bool,
     audio: bool,
     file: bool,
+    // BGDesk: grant this authorized remote session hands its controller; see SessionGrant.
+    session_grant: Option<Arc<SessionGrant>>,
     restart: bool,
     recording: bool,
     block_input: bool,
@@ -670,6 +672,7 @@ impl Connection {
             terminal_generic_service: None,
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
+            session_grant: None,
         };
         let addr = hbb_common::try_into_v4(addr);
         if !conn.on_open(addr).await {
@@ -813,6 +816,9 @@ impl Connection {
                             // Android broadcasts these to every connection; only remote sessions use them.
                             if (&name == "keyboard" || &name == "clipboard") && !conn.is_remote() {
                                 continue;
+                            }
+                            if let Some(grant) = conn.session_grant.as_ref() {
+                                grant.update_permission(&name, enabled);
                             }
                             if &name == "keyboard" {
                                 conn.keyboard = enabled;
@@ -1960,12 +1966,22 @@ impl Connection {
         } else {
             (0, AuthConnType::Remote)
         };
+        // Only an encrypted remote session issues a grant, so it never travels in the clear.
+        self.session_grant = (auth_conn_type == AuthConnType::Remote && self.stream.is_secured())
+            .then(|| {
+                Arc::new(SessionGrant::new(
+                    self.keyboard,
+                    self.file,
+                    self.conn_audit_primary_auth,
+                ))
+            });
         self.authed_conn_id = Some(self::raii::AuthedConnID::new(
             self.inner.id(),
             auth_conn_type,
             self.session_key(),
             self.tx_from_authed.clone(),
             self.lr.clone(),
+            self.session_grant.clone(),
         ));
         self.session_last_recv_time = SESSIONS
             .lock()
@@ -1984,6 +2000,9 @@ impl Connection {
         #[allow(unused_mut)]
         let mut username = crate::platform::get_active_username();
         let mut res = LoginResponse::new();
+        if let Some(grant) = self.session_grant.as_ref() {
+            res.bgdesk_session_grant = grant.token.clone().into();
+        }
         let mut pi = PeerInfo {
             username: username.clone(),
             version: VERSION.to_owned(),
@@ -2724,22 +2743,37 @@ impl Connection {
     }
 
     /// BGDesk: file transfer, camera, terminal or tunnel opened from inside a remote session that
-    /// is still connected and authorized here. The session key binds the controller's id, name
-    /// and the random session id that only that controller's live session knows (sent inside the
-    /// encrypted login). Each type's permission was checked before this. An administrator
-    /// terminal still asks for the OS credentials through its own flow.
-    fn is_opened_from_live_remote_session(&self) -> bool {
-        let secondary = self.file_transfer.is_some()
-            || self.view_camera
-            || self.terminal
-            || matches!(self.lr.union, Some(login_request::Union::PortForward(_)));
+    /// is still connected and authorized here. The controller proves it holds that session with
+    /// the random grant the host sent inside the session's encrypted login response, so neither
+    /// the plain session id (which reaches the audit server) nor a replay off an unencrypted
+    /// stream is enough. Returns the session's authentication method for the audit.
+    /// Each type's permission was checked before this; an administrator terminal still asks for
+    /// the OS credentials through its own flow.
+    fn live_remote_session_auth(&self) -> Option<ConnAuditPrimaryAuth> {
+        let kind = if self.file_transfer.is_some() {
+            AuthConnType::FileTransfer
+        } else if self.view_camera {
+            AuthConnType::ViewCamera
+        } else if self.terminal {
+            AuthConnType::Terminal
+        } else if matches!(self.lr.union, Some(login_request::Union::PortForward(_))) {
+            AuthConnType::PortForward
+        } else {
+            return None;
+        };
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if should_use_terminal_os_login_scope(self.terminal, &self.lr.os_login.username) {
-            return false;
+            return None;
         }
-        secondary
-            && self.lr.session_id != 0
-            && is_live_authorized_remote_session(&AUTHED_CONNS.lock().unwrap(), &self.session_key())
+        if !self.stream.is_secured() {
+            return None;
+        }
+        live_remote_session_auth(
+            &AUTHED_CONNS.lock().unwrap(),
+            &self.session_key(),
+            &self.lr.bgdesk_session_grant,
+            kind,
+        )
     }
 
     fn is_recent_session(&mut self, tfa: bool) -> bool {
@@ -3118,11 +3152,12 @@ impl Connection {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if self.is_opened_from_live_remote_session() {
+            if let Some(session_auth) = self.live_remote_session_auth() {
                 // The person here already let this controller in; opening file transfer, camera,
                 // terminal or a tunnel from that session must not ask them to accept it again.
                 log::info!("connection inherits the live remote session authorization");
-                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
+                // Audit it as the session's own authentication: nobody clicked for this one.
+                self.set_conn_audit_primary_auth(session_auth);
                 self.trusted_device = None;
                 self.require_2fa.take();
                 if !self.send_logon_response_and_keep_alive().await {
@@ -7061,13 +7096,66 @@ pub struct AuthedConn {
     pub session_key: SessionKey,
     pub sender: mpsc::UnboundedSender<Data>,
     pub printer: bool,
+    session_grant: Option<Arc<SessionGrant>>,
 }
 
-fn is_live_authorized_remote_session(conns: &[AuthedConn], key: &SessionKey) -> bool {
-    key.session_id != 0
-        && conns
-            .iter()
-            .any(|c| c.conn_type == AuthConnType::Remote && &c.session_key == key)
+/// BGDesk: what an authorized remote session lets the same controller open without another
+/// approval. The token is random per authorization and only sent on an encrypted stream; the
+/// flags follow the switches the person here changes for that session in the connection manager.
+#[derive(Debug)]
+struct SessionGrant {
+    token: Vec<u8>,
+    keyboard: std::sync::atomic::AtomicBool,
+    file: std::sync::atomic::AtomicBool,
+    primary_auth: ConnAuditPrimaryAuth,
+}
+
+impl SessionGrant {
+    const TOKEN_BYTES: usize = 32;
+
+    fn new(keyboard: bool, file: bool, primary_auth: ConnAuditPrimaryAuth) -> Self {
+        Self {
+            token: hbb_common::sodiumoxide::randombytes::randombytes(Self::TOKEN_BYTES),
+            keyboard: keyboard.into(),
+            file: file.into(),
+            primary_auth,
+        }
+    }
+
+    fn update_permission(&self, name: &str, enabled: bool) {
+        use std::sync::atomic::Ordering;
+        match name {
+            "keyboard" => self.keyboard.store(enabled, Ordering::SeqCst),
+            "file" => self.file.store(enabled, Ordering::SeqCst),
+            _ => {}
+        }
+    }
+
+    /// A session the person left view-only (keyboard off) does not open anything on its own,
+    /// and file transfer also needs the session's file switch. Otherwise ask as usual.
+    fn allows(&self, kind: AuthConnType) -> bool {
+        use std::sync::atomic::Ordering;
+        self.keyboard.load(Ordering::SeqCst)
+            && (kind != AuthConnType::FileTransfer || self.file.load(Ordering::SeqCst))
+    }
+}
+
+fn live_remote_session_auth(
+    conns: &[AuthedConn],
+    key: &SessionKey,
+    token: &[u8],
+    kind: AuthConnType,
+) -> Option<ConnAuditPrimaryAuth> {
+    if kind == AuthConnType::Remote || token.len() != SessionGrant::TOKEN_BYTES {
+        return None;
+    }
+    conns
+        .iter()
+        .filter(|c| c.conn_type == AuthConnType::Remote && &c.session_key == key)
+        .filter_map(|c| c.session_grant.as_ref())
+        .find(|g| hbb_common::sodiumoxide::utils::memcmp(&g.token, token))
+        .filter(|g| g.allows(kind))
+        .map(|g| g.primary_auth)
 }
 
 mod raii {
@@ -7116,6 +7204,7 @@ mod raii {
             session_key: SessionKey,
             sender: mpsc::UnboundedSender<Data>,
             lr: LoginRequest,
+            session_grant: Option<Arc<SessionGrant>>,
         ) -> Self {
             let printer = conn_type == crate::server::AuthConnType::Remote
                 && crate::is_support_remote_print(&lr.version)
@@ -7126,6 +7215,7 @@ mod raii {
                 session_key,
                 sender,
                 printer,
+                session_grant,
             });
             Self::check_wake_lock();
             use std::sync::Once;
@@ -7418,42 +7508,71 @@ mod test {
     }
 
     #[test]
-    fn secondary_connections_reuse_only_a_live_remote_session_with_the_same_key() {
+    fn secondary_connections_reuse_only_the_grant_of_a_live_remote_session() {
+        use AuthConnType::*;
         let key = |peer: &str, session_id| SessionKey {
             peer_id: peer.to_owned(),
             name: "Support".to_owned(),
             session_id,
         };
-        let conn = |conn_type, session_key| AuthedConn {
+        let grant = Arc::new(SessionGrant::new(true, true, ConnAuditPrimaryAuth::Click));
+        let token = grant.token.clone();
+        let conn = |conn_type, session_key, session_grant| AuthedConn {
             conn_id: 1,
             conn_type,
             session_key,
             sender: mpsc::unbounded_channel().0,
             printer: false,
+            session_grant,
         };
-        let live = [conn(AuthConnType::Remote, key("123", 42))];
-        assert!(is_live_authorized_remote_session(&live, &key("123", 42)));
-        // Another session id, another controller, or no session id never inherits it.
-        assert!(!is_live_authorized_remote_session(&live, &key("123", 43)));
-        assert!(!is_live_authorized_remote_session(&live, &key("456", 42)));
-        assert!(!is_live_authorized_remote_session(
-            &[conn(AuthConnType::Remote, key("123", 0))],
-            &key("123", 0)
-        ));
-        // Only a remote session grants it, not another secondary connection.
-        for conn_type in [
-            AuthConnType::FileTransfer,
-            AuthConnType::ViewCamera,
-            AuthConnType::Terminal,
-            AuthConnType::PortForward,
-        ] {
-            assert!(!is_live_authorized_remote_session(
-                &[conn(conn_type, key("123", 42))],
-                &key("123", 42)
-            ));
+        let live = [conn(Remote, key("123", 42), Some(grant.clone()))];
+        let auth = |key: &SessionKey, token: &[u8], kind| {
+            live_remote_session_auth(&live, key, token, kind)
+        };
+        for kind in [FileTransfer, ViewCamera, Terminal, PortForward] {
+            // Audited as the session's own authentication.
+            assert_eq!(
+                auth(&key("123", 42), &token, kind),
+                Some(ConnAuditPrimaryAuth::Click)
+            );
         }
-        // Once the remote session ends, its id grants nothing.
-        assert!(!is_live_authorized_remote_session(&[], &key("123", 42)));
+        // The session id alone, a wrong grant, another session or controller, or a second remote
+        // connection never inherits it.
+        assert_eq!(auth(&key("123", 42), &[], FileTransfer), None);
+        assert_eq!(auth(&key("123", 42), &[0; 32], FileTransfer), None);
+        assert_eq!(auth(&key("123", 43), &token, FileTransfer), None);
+        assert_eq!(auth(&key("456", 42), &token, FileTransfer), None);
+        assert_eq!(auth(&key("123", 42), &token, Remote), None);
+        // Only a remote session's grant counts, and one without a grant grants nothing.
+        for conn_type in [FileTransfer, ViewCamera, Terminal, PortForward] {
+            let other = [conn(conn_type, key("123", 42), Some(grant.clone()))];
+            assert_eq!(
+                live_remote_session_auth(&other, &key("123", 42), &token, Terminal),
+                None
+            );
+        }
+        let ungranted = [conn(Remote, key("123", 42), None)];
+        assert_eq!(
+            live_remote_session_auth(&ungranted, &key("123", 42), &token, Terminal),
+            None
+        );
+        // Switching file access off for the session stops file transfer only; a view-only
+        // session (keyboard off) opens nothing without asking.
+        grant.update_permission("file", false);
+        assert_eq!(auth(&key("123", 42), &token, FileTransfer), None);
+        assert!(auth(&key("123", 42), &token, Terminal).is_some());
+        grant.update_permission("keyboard", false);
+        for kind in [FileTransfer, ViewCamera, Terminal, PortForward] {
+            assert_eq!(auth(&key("123", 42), &token, kind), None);
+        }
+        grant.update_permission("keyboard", true);
+        grant.update_permission("file", true);
+        assert!(auth(&key("123", 42), &token, FileTransfer).is_some());
+        // Once the remote session ends, its grant opens nothing.
+        assert_eq!(
+            live_remote_session_auth(&[], &key("123", 42), &token, FileTransfer),
+            None
+        );
     }
 
     #[test]
@@ -8100,6 +8219,7 @@ mod test {
             session_key,
             sender: mpsc::unbounded_channel().0,
             printer: false,
+            session_grant: None,
         };
         let mine = key(7, "peer");
         let remote = AuthConnType::Remote;

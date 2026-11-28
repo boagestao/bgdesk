@@ -1742,11 +1742,15 @@ impl<T: InvokeUiSession> Remote<T> {
                         return false;
                     }
                 }
-                Some(message::Union::LoginResponse(lr)) => match self
-                    .trusted_device
-                    .respond(lr, &self.handler)
-                    .await
-                    .union
+                Some(message::Union::LoginResponse(lr)) => match {
+                    if self.handler.is_default() {
+                        // BGDesk: keep the grant for connections opened from this session.
+                        self.handler.lc.write().unwrap().session_grant =
+                            lr.bgdesk_session_grant.to_vec();
+                    }
+                    self.trusted_device.respond(lr, &self.handler).await
+                }
+                .union
                 {
                     Some(login_response::Union::Error(err)) => {
                         if !self.handler.handle_login_error(&err) {

@@ -2827,6 +2827,9 @@ struct ConnToken {
     password: Vec<u8>,
     password_source: PasswordSource,
     session_id: u64,
+    // BGDesk: grant of the live remote session; see `get_conn_token`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    session_grant: Vec<u8>,
 }
 
 /// Login config handler for [`Client`].
@@ -2882,6 +2885,9 @@ pub struct LoginConfigHandler {
     pub selected_windows_session_id: Option<u32>,
     pub peer_info: Option<PeerInfo>,
     password_source: PasswordSource, // where the sent password comes from
+    // BGDesk: remote session: the grant the host issued at login; secondary connection: the
+    // grant of the remote session it was opened from, sent in the login request.
+    pub(crate) session_grant: Vec<u8>,
     shared_password: Option<String>, // Store the shared password
     pub enable_trusted_devices: bool,
     pub record_state: bool,
@@ -2969,8 +2975,10 @@ impl LoginConfigHandler {
             .map(|x| serde_json::from_str::<ConnToken>(&x).ok())
             .flatten();
         let mut sid = 0;
+        self.session_grant = Default::default();
         if let Some(token) = conn_token {
             sid = token.session_id;
+            self.session_grant = token.session_grant;
             // A token from a click-accepted session has no password: keep the saved one.
             if !token.password.is_empty() {
                 self.password = token.password; // use as last password
@@ -3877,6 +3885,9 @@ impl LoginConfigHandler {
         if self.skips_saved_password() {
             lr.password.clear();
         }
+        if self.conn_type != ConnType::DEFAULT_CONN {
+            lr.bgdesk_session_grant = self.session_grant.clone().into();
+        }
         match self.conn_type {
             ConnType::FILE_TRANSFER => lr.set_file_transfer(FileTransfer {
                 dir: self.get_remote_dir(),
@@ -3953,16 +3964,18 @@ impl LoginConfigHandler {
     }
 
     /// Lets another connection to the same peer reuse this session's authorization. A session
-    /// accepted by a click has no password, so its token carries only the session id; BGDesk
-    /// hosts let a file transfer from a live, authorized remote session with that id in.
+    /// accepted by a click has no password; its token carries the random grant the BGDesk host
+    /// sent inside the encrypted login, which lets file transfer, camera, terminal and tunnels
+    /// in while that session stays live (see `live_remote_session_auth` on the server).
     pub fn get_conn_token(&self) -> Option<String> {
-        if self.password.is_empty() && self.session_id == 0 {
+        if self.password.is_empty() && self.session_grant.is_empty() {
             return None;
         }
         serde_json::to_string(&ConnToken {
             password: self.password.clone(),
             password_source: self.password_source.clone(),
             session_id: self.session_id,
+            session_grant: self.session_grant.clone(),
         })
         .ok()
     }

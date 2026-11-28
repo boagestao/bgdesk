@@ -39,8 +39,10 @@ Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
   são preservadas. `selinux_tip` saiu junto com o cartão removido no upstream.
 - Transferência de arquivos, câmera, terminal e túnel abertos a partir de uma sessão
   aceita por clique herdam a autorização da sessão remota ativa (mesmo controlador e
-  ID de sessão), sem novo aceite. Preserve `is_opened_from_live_remote_session` e o token sem senha
-  em `get_conn_token` ao integrar mudanças de login do upstream.
+  ID de sessão), sem novo aceite, por um segredo aleatório que o host envia no login
+  criptografado da sessão (campo 1000 de `LoginRequest`/`LoginResponse`). Preserve
+  `SessionGrant`, `live_remote_session_auth`, `session_grant` no token de `get_conn_token`
+  e o número 1000 desses campos ao integrar mudanças de login ou do `message.proto` do upstream.
 - Removidos novamente: READMEs/CONTRIBUTING traduzidos, `GEMINI.md`, template de PR e
   `pr-evidence-check.yml` do upstream, `pubspec.lock` e o patch duplicado do mfx-dispatch.
 

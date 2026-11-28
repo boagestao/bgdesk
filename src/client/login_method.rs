@@ -58,34 +58,40 @@ mod tests {
     }
 
     #[test]
-    fn click_accepted_session_token_carries_the_session_id_only() {
-        let mut accepted = client::LoginConfigHandler::default();
-        accepted.initialize(
-            format!("conn-token-test-{}", uuid::Uuid::new_v4()),
-            ConnType::DEFAULT_CONN,
-            None,
-            false,
-            None,
-            None,
-            None,
-            "",
-        );
+    fn click_accepted_session_token_carries_the_host_grant() {
+        let new_handler = |conn_type, token| {
+            let mut lc = client::LoginConfigHandler::default();
+            lc.initialize(
+                format!("conn-token-test-{}", uuid::Uuid::new_v4()),
+                conn_type,
+                None,
+                false,
+                None,
+                None,
+                token,
+                "",
+            );
+            lc
+        };
+        let mut accepted = new_handler(ConnType::DEFAULT_CONN, None);
         assert!(accepted.password.is_empty());
+        // Without a password or a host grant there is nothing to reuse.
+        assert_eq!(accepted.get_conn_token(), None);
+        // The grant arrives in the login response of the accepted session.
+        accepted.session_grant = vec![9; 32];
         let token = accepted.get_conn_token().expect("token without a password");
+        assert!(accepted
+            .create_login_msg(String::new(), String::new(), Vec::new())
+            .login_request()
+            .bgdesk_session_grant
+            .is_empty());
 
-        let mut transfer = client::LoginConfigHandler::default();
-        transfer.initialize(
-            format!("conn-token-test-{}", uuid::Uuid::new_v4()),
-            ConnType::FILE_TRANSFER,
-            None,
-            false,
-            None,
-            None,
-            Some(token),
-            "",
-        );
+        let mut transfer = new_handler(ConnType::FILE_TRANSFER, Some(token.clone()));
         assert_eq!(transfer.session_id, accepted.session_id);
         assert!(transfer.password.is_empty());
+        let request = transfer.create_login_msg(String::new(), String::new(), Vec::new());
+        assert_eq!(request.login_request().session_id, accepted.session_id);
+        assert_eq!(&request.login_request().bgdesk_session_grant[..], &[9; 32]);
 
         // An empty token password must not replace a password the session already holds.
         transfer.password = vec![3; 32];
@@ -96,11 +102,22 @@ mod tests {
             false,
             None,
             None,
-            accepted.get_conn_token(),
+            Some(token),
             "",
         );
-        assert_eq!(transfer.session_id, accepted.session_id);
         assert_eq!(transfer.password, vec![3; 32]);
+        // A connection opened without a token does not keep an earlier grant.
+        transfer.initialize(
+            transfer.id.clone(),
+            ConnType::FILE_TRANSFER,
+            None,
+            false,
+            None,
+            None,
+            None,
+            "",
+        );
+        assert!(transfer.session_grant.is_empty());
     }
 
     #[test]

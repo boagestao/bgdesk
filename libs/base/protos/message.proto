@@ -86,6 +86,8 @@ message LoginRequest {
   string avatar = 17;
   bytes trusted_device_v2_token = 18;
   bool trusted_device_v2_supported = 19;
+  // BGDesk: grant of the live remote session a secondary connection was opened from.
+  bytes bgdesk_session_grant = 1000;
 }
 
 message Terminal {
@@ -152,6 +154,8 @@ message LoginResponse {
   bool enable_trusted_devices = 3;
   bool trusted_device_v2_supported = 4;
   bytes trusted_device_v2_token = 5;
+  // BGDesk: random grant of an authorized remote session, sent only on an encrypted stream.
+  bytes bgdesk_session_grant = 1000;
 }
 
 message TouchScaleUpdate {
