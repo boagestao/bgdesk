@@ -107,13 +107,31 @@ def prepare_sciter(root):
     lock.write_text(locked.replace(old_source, new_source), encoding='utf-8')
 
 
+def download(request, attempts=3, delay=15):
+    """Fetch a pinned download; network errors are retried (the checksum is checked after)."""
+    import time
+    import urllib.error
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or attempt == attempts:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts:
+                raise
+        print(f'[build-windows-x86] download failed, retrying in {delay}s ({attempt}/{attempts})', flush=True)
+        time.sleep(delay)
+        delay *= 2
+
+
 def sciter_dll(root):
     target = root / '.tools/sciter-win32/sciter.dll'
     if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != SCITER_SHA256:
         url = f'https://raw.githubusercontent.com/c-smile/sciter-sdk/{SCITER_SDK_REV}/bin.win/x32/sciter.dll'
         request = urllib.request.Request(url, headers={'User-Agent': 'BGDesk-Release/1.0 (+https://bgdesk.com)'})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            data = response.read()
+        data = download(request)
         if hashlib.sha256(data).hexdigest() != SCITER_SHA256:
             raise ValueError('Sciter x86 runtime checksum mismatch')
         target.parent.mkdir(parents=True, exist_ok=True)

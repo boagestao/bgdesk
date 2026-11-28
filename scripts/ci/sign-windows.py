@@ -32,6 +32,19 @@ def run_phase(label, command, *, environment=None, timeout=120):
     print(f'[sign-windows] {label}: completed in {time.monotonic() - start:.1f}s', flush=True)
 
 
+def run_phase_with_retry(label, command, *, attempts=3, delay=15, **kwargs):
+    """run_phase for a step that reaches a network service (the timestamp authority)."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return run_phase(label, command, **kwargs)
+        except RuntimeError as error:
+            if attempt == attempts:
+                raise
+            print(f'[sign-windows] {error}; retrying in {delay}s ({attempt}/{attempts})', flush=True)
+            time.sleep(delay)
+            delay *= 2
+
+
 def sign(path):
     if not path.is_file():
         raise ValueError('Windows executable to sign was not found')
@@ -59,7 +72,7 @@ def sign(path):
                   '/p', environment['BGDESK_PFX_PASSWORD'], str(path)], environment=environment)
         # Keep timestamping separate so a stalled TSA is distinguishable from
         # certificate export or private-key access. Timestamping remains required.
-        run_phase('RFC3161 timestamp', [tool, 'timestamp', '/v', '/tr',
+        run_phase_with_retry('RFC3161 timestamp', [tool, 'timestamp', '/v', '/tr',
                   'http://timestamp.digicert.com', '/td', 'SHA256', str(path)], environment=environment)
         run_phase('Verify Authenticode and timestamp', [tool, 'verify', '/pa', '/all', '/tw', '/v', str(path)],
                   environment=environment)

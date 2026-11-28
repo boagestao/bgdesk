@@ -8,6 +8,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=scripts/ci/retry.sh
+source "$ROOT/scripts/ci/retry.sh"
 
 if ! command -v cargo >/dev/null 2>&1; then
   if [[ -f "${HOME}/.cargo/env" ]]; then
@@ -72,7 +74,7 @@ setup_bridge_flutter() {
     url="https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/${archive}"
   fi
   tmp="$ROOT/.tools/tmp/$archive"
-  curl -fL "$url" -o "$tmp"
+  curl -fL --retry 3 --retry-delay 5 --retry-all-errors "$url" -o "$tmp"
   rm -rf "$FLUTTER_BRIDGE_DIR"
   extracted="$parent/flutter"
   rm -rf "$extracted"
@@ -90,13 +92,13 @@ setup_bridge_flutter() {
 source "$ROOT/scripts/setup-flutter-stable.sh"
 
 if ! command -v flutter_rust_bridge_codegen &>/dev/null; then
-  cargo install flutter_rust_bridge_codegen --version 1.80.1 --features "uuid" --locked
+  retry cargo install flutter_rust_bridge_codegen --version 1.80.1 --features "uuid" --locked
 fi
 
 log "flutter pub get (necessário para pubspec.lock)..."
 (
   cd "$ROOT/flutter"
-  flutter pub get
+  retry flutter pub get
 )
 
 log "gerando bridge (Rust + Dart, sem build_runner)..."
@@ -112,7 +114,7 @@ log "gerando generated_bridge.freezed.dart com Flutter $FLUTTER_BRIDGE_VERSION..
 (
   export PATH="$FLUTTER_BRIDGE_DIR/bin:$PATH"
   cd "$ROOT/flutter"
-  flutter pub get
+  retry flutter pub get
   flutter pub run build_runner build --delete-conflicting-outputs
 )
 

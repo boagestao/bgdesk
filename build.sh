@@ -9,6 +9,8 @@ WINDOWS="NT"
 LINUX="Linux"
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/ci/retry.sh
+source "$ROOT/scripts/ci/retry.sh"
 cd "$ROOT"
 
 if [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* || "$(uname -s)" == CYGWIN* ]]; then
@@ -243,10 +245,10 @@ generate_bridge_windows() {
   export LIBCLANG_PATH="$llvm_bin"
   if ! command -v flutter_rust_bridge_codegen >/dev/null 2>&1; then
     echo "[build] instalando flutter_rust_bridge_codegen..."
-    cargo install flutter_rust_bridge_codegen --version 1.80.1 --features "uuid" --locked
+    retry cargo install flutter_rust_bridge_codegen --version 1.80.1 --features "uuid" --locked
   fi
   pushd flutter >/dev/null
-  flutter pub get
+  retry flutter pub get
   popd >/dev/null
   echo "[build] LIBCLANG_PATH=$LIBCLANG_PATH"
   echo "[build] flutter_rust_bridge llvm-path=$llvm_root"
@@ -262,7 +264,7 @@ generate_bridge_windows() {
   if [[ ! -f "$bridge_dir/bin/flutter.bat" ]]; then
     mkdir -p "$ROOT/.tools/tmp"
     local archive="$ROOT/.tools/tmp/flutter-bridge-windows.zip"
-    curl -fL "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_${bridge_version}-stable.zip" -o "$archive"
+    curl -fL --retry 3 --retry-delay 5 --retry-all-errors "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_${bridge_version}-stable.zip" -o "$archive"
     local extracted
     extracted="$(mktemp -d "$ROOT/.tools/tmp/bridge.XXXXXX")"
     unzip -q "$archive" -d "$extracted"
@@ -274,7 +276,7 @@ generate_bridge_windows() {
   (
     export PATH="$bridge_dir/bin:$PATH"
     cd flutter
-    flutter pub get
+    retry flutter pub get
     dart run build_runner build --delete-conflicting-outputs
   )
 }
@@ -301,14 +303,14 @@ ensure_bridge() {
     fi
     echo "[build] usando bridge compartilhado — sem regenerar"
     pushd flutter >/dev/null
-    flutter pub get
+    retry flutter pub get
     popd >/dev/null
     return
   fi
   if [[ "${BUILD_BRIDGES}" != "1" ]] && bridge_exists; then
     echo "[build] bridge já existe — pulando geração (use --build-bridges para recriar)"
     pushd flutter >/dev/null
-    flutter pub get
+    retry flutter pub get
     popd >/dev/null
     return
   fi
@@ -425,7 +427,7 @@ ensure_macos_vcpkg() {
   if [[ ! -x "$VCPKG_ROOT/vcpkg" ]]; then
     echo "[build] instalando vcpkg em $VCPKG_ROOT..."
     mkdir -p "$(dirname "$VCPKG_ROOT")"
-    git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+    retry bash -c 'rm -rf "$1" && git clone https://github.com/microsoft/vcpkg.git "$1"' _ "$VCPKG_ROOT"
     git -C "$VCPKG_ROOT" checkout "$vcpkg_commit"
     "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
   fi

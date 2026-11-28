@@ -34,6 +34,8 @@ class MacOSPackagingTests(unittest.TestCase):
         self.env = dict(
             os.environ, MACOS_CODESIGN_IDENTITY="-", MACOS_TEAM_ID="3Z7C3Q7NMT",
             BGDESK_DOTENV_FILE=str(dotenv),
+            # Simulated Apple failures must not wait like real network retries.
+            BGDESK_RETRY_DELAY="0",
         )
         for key in ("MACOS_P12_FILE", "MACOS_P12_PASSWORD",
                     "MACOS_NOTARY_APPLE_ID", "MACOS_NOTARY_PASSWORD",

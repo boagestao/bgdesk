@@ -3,6 +3,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/ci/retry.sh
+source "$ROOT/scripts/ci/retry.sh"
 local_build=0
 check_only=0
 while [[ $# -gt 0 ]]; do
@@ -268,7 +270,8 @@ if [[ "$local_build" == "0" && "$stage" != "package" ]]; then
   else
     notary_hint="Configure o perfil de notarização '$profile' conforme docs/macos-signing.md."
   fi
-  xcrun notarytool history "${notary_args[@]}" --output-format json >/dev/null || \
+  # The Apple notary service is sometimes briefly unavailable; retry before reporting credentials.
+  retry xcrun notarytool history "${notary_args[@]}" --output-format json >/dev/null || \
     fail "$notary_hint"
 fi
 if [[ "$local_build" == "0" && "$identity" != "-" ]]; then
@@ -317,6 +320,32 @@ verify_signature() {
   else
     codesign --verify --deep --strict --verbose=2 -R "$requirement" "$1"
   fi
+}
+
+# Submit once and wait. A failure (service or network) is retried up to 3 times; once Apple has
+# assigned a submission id, the retry waits for that submission instead of uploading again.
+# A finished submission ("Invalid", "Rejected") is not a failure here: the caller checks it.
+notarize_with_retry() {
+  local image="$1" result="$2" attempt=1 delay="${BGDESK_RETRY_DELAY:-60}" id=""
+  while true; do
+    if [[ -z "$id" ]]; then
+      if xcrun notarytool submit "$image" "${notary_args[@]}" \
+          --wait --timeout 30m --output-format json >"$result"; then
+        return 0
+      fi
+      id="$(plutil -extract id raw "$result" 2>/dev/null || true)"
+    elif xcrun notarytool wait "$id" "${notary_args[@]}" --timeout 30m &&
+        xcrun notarytool info "$id" "${notary_args[@]}" --output-format json >"$result"; then
+      return 0
+    fi
+    if (( attempt >= 3 )); then
+      return 1
+    fi
+    echo "[macOS] notarização: tentativa $attempt/3 falhou${id:+ (envio $id)}; nova tentativa em ${delay}s." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
 }
 
 stapler_with_retry() {
@@ -510,17 +539,16 @@ if [[ "$local_build" == "0" ]]; then
     fail "A notarização deste checkpoint ainda não foi aceita. Não vou reenviar o DMG."
   fi
   if [[ "$notary_action" == "submit" ]]; then
-    if ! xcrun notarytool submit "$work_dir/final.dmg" "${notary_args[@]}" \
-        --wait --timeout 30m --output-format json >"$result_path"; then
+    if ! notarize_with_retry "$work_dir/final.dmg" "$result_path"; then
       echo "[macOS] Consulte o resultado em $result_path" >&2
       exit 1
     fi
   else
     submission_id="$(python3 "$ROOT/scripts/ci/macos_checkpoint.py" --dir "$BGDESK_CHECKPOINT_DIR" field --key notarization.id)"
     if [[ "$notary_action" == "wait" ]]; then
-      xcrun notarytool wait "$submission_id" "${notary_args[@]}" --timeout 30m
+      retry xcrun notarytool wait "$submission_id" "${notary_args[@]}" --timeout 30m
     fi
-    xcrun notarytool info "$submission_id" "${notary_args[@]}" --output-format json >"$result_path"
+    retry xcrun notarytool info "$submission_id" "${notary_args[@]}" --output-format json >"$result_path"
   fi
   status=$(plutil -extract status raw "$result_path")
   submission_id=$(plutil -extract id raw "$result_path")

@@ -11,6 +11,8 @@
 # Instala/configura: Git, Python 3, Rust, Visual Studio Build Tools (C++),
 # vcpkg + dependências do projeto, Flutter 3.44.x e PATH no ~/.bashrc.
 set -euo pipefail
+# shellcheck source=scripts/ci/retry.sh
+source "$(dirname "${BASH_SOURCE[0]}")/ci/retry.sh"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -167,7 +169,7 @@ install_rust() {
   if ! ensure_cargo_path; then
     mkdir -p "$TEMP_DIR"
     local installer="$TEMP_DIR/rustup-init.exe"
-    curl --proto '=https' --tlsv1.2 -sSf https://win.rustup.rs/x86_64 -o "$installer"
+    curl --proto '=https' --tlsv1.2 -sSf --retry 3 --retry-delay 5 --retry-all-errors https://win.rustup.rs/x86_64 -o "$installer"
     cmd //c "$(to_windows_path "$installer") -y --default-toolchain stable"
   fi
 
@@ -207,7 +209,7 @@ install_vcpkg() {
   mkdir -p "$(dirname "$VCPKG_ROOT")"
   if [[ ! -d "$VCPKG_ROOT/.git" ]]; then
     log "clonando vcpkg em $VCPKG_ROOT ..."
-    git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+    retry bash -c 'rm -rf "$1" && git clone https://github.com/microsoft/vcpkg.git "$1"' _ "$VCPKG_ROOT"
   fi
   local current_commit
   current_commit="$(git -C "$VCPKG_ROOT" rev-parse HEAD 2>/dev/null || echo "")"
@@ -258,7 +260,7 @@ install_flutter() {
     local url="https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/${archive}"
     local zip="$TEMP_DIR/$archive"
     log "baixando Flutter $FLUTTER_VERSION ..."
-    curl -fL -o "$zip" "$url"
+    curl -fL --retry 3 --retry-delay 5 --retry-all-errors -o "$zip" "$url"
     local extracted
     extracted="$(mktemp -d "$TEMP_DIR/flutter.XXXXXX")"
     if ! unzip -q "$zip" -d "$extracted"; then

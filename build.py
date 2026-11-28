@@ -226,6 +226,21 @@ def system2(cmd):
         sys.exit(-1)
 
 
+def system2_retry(cmd, attempts=3, delay=15):
+    """system2 for a step that depends on the network: retried with a growing wait."""
+    import time
+    for attempt in range(1, attempts + 1):
+        if os.system(cmd) == 0:
+            return
+        if attempt < attempts:
+            sys.stderr.write(f"[retry] tentativa {attempt}/{attempts} falhou; nova tentativa "
+                             f"em {delay}s: `{cmd}`\n")
+            time.sleep(delay)
+            delay *= 2
+    sys.stderr.write(f"Error occurred when executing: `{cmd}` ({attempts} attempts). Exiting.\n")
+    sys.exit(-1)
+
+
 def get_version():
     with open("Cargo.toml", encoding="utf-8") as fh:
         for line in fh:
@@ -1072,7 +1087,7 @@ def build_flutter_dmg(version, features):
     if use_flutter_github():
         # Rebuild completo para garantir que o engine/framework venha do Flutter master atual.
         system2(f'{flutter} clean')
-        system2(f'{flutter} pub get')
+        system2_retry(f'{flutter} pub get')
         if local_flags:
             sys.stderr.write(f'[build.py] engine local:{local_flags}\n')
         elif os.environ.get('FLUTTER_ENGINE_PATCH_APPLIED') == '1':
@@ -1080,7 +1095,13 @@ def build_flutter_dmg(version, features):
                 '[build.py] AVISO: patch 4332f3e (PR #188772) aplicado no source do engine, mas sem build local.\n'
                 '[build.py] Rode ./scripts/build-flutter-local-engine-macos.sh para o fix entrar no app.\n')
     elif use_flutter_stable():
-        system2(f'{flutter} pub get')
+        system2_retry(f'{flutter} pub get')
+    # Configure the project first: it runs `pod install`, which downloads specs from the
+    # CocoaPods CDN. Retrying only this step keeps a network failure from costing a full build.
+    system2_retry(
+        f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES '
+        f'FLUTTER_XCODE_CODE_SIGNING_ALLOWED=NO {flutter} build macos --release --config-only '
+        f'--build-name={base_version(version)}{local_flags}')
     system2(
         f'FLUTTER_XCODE_ARCHS={mac_arch} FLUTTER_XCODE_ONLY_ACTIVE_ARCH=YES '
         f'FLUTTER_XCODE_CODE_SIGNING_ALLOWED=NO {flutter} build macos --release --build-name={base_version(version)}{local_flags}')
@@ -1126,7 +1147,7 @@ def build_flutter_windows(version, features, skip_portable_pack):
     if skip_portable_pack:
         return
     os.chdir('libs/portable')
-    system2('pip3 install -r requirements.txt')
+    system2_retry('pip3 install -r requirements.txt')
     system2(
         f'python3 ./generate.py -f ../../{flutter_build_dir_2} -o . -e ../../{flutter_build_dir_2}/bgdesk.exe')
     os.chdir('../..')
@@ -1207,7 +1228,7 @@ def main():
         system2(
             f'cp -rf target/release/BGDesk.exe {res_dir}')
         os.chdir('libs/portable')
-        system2('pip3 install -r requirements.txt')
+        system2_retry('pip3 install -r requirements.txt')
         system2(
             f'python3 ./generate.py -f ../../{res_dir} -o . -e ../../{res_dir}/bgdesk-{version}-win7-install.exe')
         system2('mv ../../{res_dir}/bgdesk-{version}-win7-install.exe ../..')

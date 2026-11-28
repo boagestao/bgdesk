@@ -52,7 +52,7 @@ def main():
     pages = api(f'repos/{repository}/actions/runs/{args.run_id}/jobs?filter=latest&per_page=100', paginate=True)
     commit = validate(run, [job for page in pages for job in page['jobs']], repository)
     # Fetch only the original commit; keep the corrected publication tools at HEAD.
-    subprocess.run(['git', 'fetch', '--no-tags', '--depth=1', 'origin', commit], check=True)
+    subprocess.run(['bash', str(Path(__file__).with_name('retry.sh')), 'git', 'fetch', '--no-tags', '--depth=1', 'origin', commit], check=True)
     source = subprocess.check_output(['git', 'show', f'{commit}:Cargo.toml'], text=True)
     version = tomllib.loads(source)['package']['version']
     if version != tomllib.loads(Path('Cargo.toml').read_text())['package']['version']:

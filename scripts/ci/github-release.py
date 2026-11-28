@@ -21,8 +21,40 @@ RELEASE_ID_BY_TAG = (
 )
 
 
-def gh(*arguments, check=True):
-    return subprocess.run(['gh', *arguments], check=check, text=True, capture_output=True, timeout=600)
+TRANSIENT_GH_ERROR = re.compile(
+    r'HTTP 5\d\d|HTTP 429|timed? ?out|timeout|connection (reset|refused)|EOF|TLS handshake|'
+    r'temporar(y|ily)|i/o timeout|no such host|network is unreachable', re.IGNORECASE)
+
+
+def is_read_only(arguments):
+    """Queries and downloads may be repeated; creating, uploading, editing or deleting may not."""
+    if arguments[:1] == ('api',):
+        return '--method' not in arguments
+    return arguments[:2] == ('release', 'download')
+
+
+def gh(*arguments, check=True, attempts=3, delay=15):
+    retries = attempts if is_read_only(arguments) else 1
+    for attempt in range(1, retries + 1):
+        try:
+            result = subprocess.run(['gh', *arguments], check=False, text=True,
+                                    capture_output=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            if attempt == retries:
+                raise
+            result = None
+        if result is not None and (result.returncode == 0
+                                   or not TRANSIENT_GH_ERROR.search(result.stderr or '')):
+            break
+        if attempt == retries:
+            break
+        print(f'[github-release] transient gh failure, retrying in {delay}s '
+              f'({attempt}/{retries}): gh {" ".join(arguments[:2])}', flush=True)
+        time.sleep(delay)
+        delay *= 2
+    if check and result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
+    return result
 
 
 def digest(path):

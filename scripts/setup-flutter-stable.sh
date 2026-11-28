@@ -80,7 +80,7 @@ install_flutter_stable() {
   mkdir -p "$parent" "$_BGDESK_ROOT/.tools/tmp"
   tmp="$_BGDESK_ROOT/.tools/tmp/$archive"
   log "baixando Flutter $FLUTTER_STABLE_VERSION ($archive)..."
-  curl -fL "$url" -o "$tmp"
+  curl -fL --retry 3 --retry-delay 5 --retry-all-errors "$url" -o "$tmp"
   log "instalando em $FLUTTER_STABLE_DIR ..."
   rm -rf "$FLUTTER_STABLE_DIR"
   extracted="$parent/flutter"

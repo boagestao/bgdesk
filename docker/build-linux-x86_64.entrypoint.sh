@@ -4,6 +4,8 @@
 set -euo pipefail
 
 cd /root/bgdesk
+# shellcheck source=scripts/ci/retry.sh
+source scripts/ci/retry.sh
 
 # shellcheck source=scripts/build-out-dir.sh
 source /root/bgdesk/scripts/build-out-dir.sh
@@ -117,7 +119,7 @@ ensure_bridge() {
     log "bridge ausente — gerando flutter-rust-bridge artifacts..."
   fi
   pushd flutter >/dev/null
-  flutter pub get
+  retry flutter pub get
   popd >/dev/null
 
   flutter_rust_bridge_codegen \
@@ -161,7 +163,7 @@ prepare_flutter() {
   log "preparing Flutter dependencies..."
   pushd flutter >/dev/null
   rm -rf .dart_tool build/linux
-  flutter pub get
+  retry flutter pub get
   popd >/dev/null
 }
 

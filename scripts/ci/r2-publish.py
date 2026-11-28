@@ -106,7 +106,26 @@ def read_records(artifacts, version, *, include_android=True):
     return records if include_android else [(r, p) for r, p in records if r["platform"] != "android"]
 
 
-def public_check(origin, key, path, small=False):
+def public_check(origin, key, path, small=False, attempts=3, delay=15):
+    """Read-only check of a public URL; network errors are retried, wrong bytes are not."""
+    import time
+    import urllib.error
+    for attempt in range(1, attempts + 1):
+        try:
+            return _public_check(origin, key, path, small)
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or attempt == attempts:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts:
+                raise
+        print(f"[r2-publish] network error checking {key}; retrying in {delay}s ({attempt}/{attempts})",
+              flush=True)
+        time.sleep(delay)
+        delay *= 2
+
+
+def _public_check(origin, key, path, small=False):
     request = urllib.request.Request(f"{origin}/{key}", method="GET" if small else "HEAD",
                                      headers={"Cache-Control": "no-cache", "User-Agent": USER_AGENT})
     with urllib.request.urlopen(request, timeout=60) as response:

@@ -21,9 +21,20 @@ def api(path, *, paginate=False):
     command = ['gh', 'api', path]
     if paginate:
         command += ['--paginate', '--slurp']
-    result = subprocess.run(command, check=True, capture_output=True, text=True,
-                            encoding='utf-8', timeout=120)
-    return json.loads(result.stdout)
+    import time
+    delay = 15
+    for attempt in range(1, 4):
+        # Read-only GitHub queries: a network or server error is retried.
+        try:
+            result = subprocess.run(command, check=True, capture_output=True, text=True,
+                                    encoding='utf-8', timeout=120)
+            return json.loads(result.stdout)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 3:
+                raise
+        print(f'[reuse-builds] GitHub API query failed, retrying in {delay}s ({attempt}/3)', flush=True)
+        time.sleep(delay)
+        delay *= 2
 
 
 def trusted_run(run, repository):
@@ -107,13 +118,27 @@ def validate_directory(directory, version, platform, arch, edition):
 
 
 def download_edition(repository, run_id, platform, arch, edition, directory):
-    directory.mkdir(parents=True, exist_ok=True)
-    result = subprocess.run(['gh', 'run', 'download', run_id, '--repo', repository,
-                             '--name', f'build-{platform}-{arch}-{edition}', '--dir', str(directory)],
-                            capture_output=True, text=True, encoding='utf-8', timeout=600)
-    if result.returncode:
-        # gh may include a signed download URL in stderr; never print it.
-        raise RuntimeError('Cannot download the approved build artifacts')
+    import shutil
+    import time
+    delay = 15
+    for attempt in range(1, 4):
+        # A partial download must not mix with the next attempt.
+        shutil.rmtree(directory, ignore_errors=True)
+        directory.mkdir(parents=True, exist_ok=True)
+        try:
+            result = subprocess.run(['gh', 'run', 'download', run_id, '--repo', repository,
+                                     '--name', f'build-{platform}-{arch}-{edition}', '--dir', str(directory)],
+                                    capture_output=True, text=True, encoding='utf-8', timeout=600)
+            if not result.returncode:
+                return
+        except subprocess.TimeoutExpired:
+            pass
+        if attempt < 3:
+            # gh may include a signed download URL in stderr; never print it.
+            print(f'[reuse-builds] artifact download failed, retrying in {delay}s ({attempt}/3)', flush=True)
+            time.sleep(delay)
+            delay *= 2
+    raise RuntimeError('Cannot download the approved build artifacts')
 
 
 def validate_candidate(repository, run_id, version, platform, arch):
