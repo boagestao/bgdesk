@@ -37,9 +37,9 @@ Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
 - Traduções: chaves e textos `RustDesk` são renomeados para `BGDesk`, inclusive
   `BGDesk storage`. As chaves próprias, como `connection_failed_check_internet`,
   são preservadas. `selinux_tip` saiu junto com o cartão removido no upstream.
-- Transferência de arquivos a partir de uma sessão aceita por clique herda a
-  autorização da sessão remota ativa (mesmo controlador e ID de sessão), sem novo
-  aceite. Preserve `is_file_transfer_from_live_remote_session` e o token sem senha
+- Transferência de arquivos, câmera, terminal e túnel abertos a partir de uma sessão
+  aceita por clique herdam a autorização da sessão remota ativa (mesmo controlador e
+  ID de sessão), sem novo aceite. Preserve `is_opened_from_live_remote_session` e o token sem senha
   em `get_conn_token` ao integrar mudanças de login do upstream.
 - Removidos novamente: READMEs/CONTRIBUTING traduzidos, `GEMINI.md`, template de PR e
   `pr-evidence-check.yml` do upstream, `pubspec.lock` e o patch duplicado do mfx-dispatch.

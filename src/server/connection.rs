@@ -2723,11 +2723,21 @@ impl Connection {
         false
     }
 
-    /// BGDesk: a file transfer opened from inside a remote session that is still connected and
-    /// authorized here. The session key binds the controller's id, name and the random session
-    /// id that only that controller's live session knows (sent inside the encrypted login).
-    fn is_file_transfer_from_live_remote_session(&self) -> bool {
-        self.file_transfer.is_some()
+    /// BGDesk: file transfer, camera, terminal or tunnel opened from inside a remote session that
+    /// is still connected and authorized here. The session key binds the controller's id, name
+    /// and the random session id that only that controller's live session knows (sent inside the
+    /// encrypted login). Each type's permission was checked before this. An administrator
+    /// terminal still asks for the OS credentials through its own flow.
+    fn is_opened_from_live_remote_session(&self) -> bool {
+        let secondary = self.file_transfer.is_some()
+            || self.view_camera
+            || self.terminal
+            || matches!(self.lr.union, Some(login_request::Union::PortForward(_)));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if should_use_terminal_os_login_scope(self.terminal, &self.lr.os_login.username) {
+            return false;
+        }
+        secondary
             && self.lr.session_id != 0
             && is_live_authorized_remote_session(&AUTHED_CONNS.lock().unwrap(), &self.session_key())
     }
@@ -3108,10 +3118,10 @@ impl Connection {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if self.is_file_transfer_from_live_remote_session() {
-                // The person here already let this controller in; opening file transfer from
-                // that session must not ask them to accept the same controller again.
-                log::info!("file transfer inherits the live remote session authorization");
+            if self.is_opened_from_live_remote_session() {
+                // The person here already let this controller in; opening file transfer, camera,
+                // terminal or a tunnel from that session must not ask them to accept it again.
+                log::info!("connection inherits the live remote session authorization");
                 self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
                 self.trusted_device = None;
                 self.require_2fa.take();
@@ -7408,7 +7418,7 @@ mod test {
     }
 
     #[test]
-    fn file_transfer_reuses_only_a_live_remote_session_with_the_same_key() {
+    fn secondary_connections_reuse_only_a_live_remote_session_with_the_same_key() {
         let key = |peer: &str, session_id| SessionKey {
             peer_id: peer.to_owned(),
             name: "Support".to_owned(),
@@ -7430,8 +7440,13 @@ mod test {
             &[conn(AuthConnType::Remote, key("123", 0))],
             &key("123", 0)
         ));
-        // Only a remote session grants it, not another file transfer or terminal.
-        for conn_type in [AuthConnType::FileTransfer, AuthConnType::Terminal] {
+        // Only a remote session grants it, not another secondary connection.
+        for conn_type in [
+            AuthConnType::FileTransfer,
+            AuthConnType::ViewCamera,
+            AuthConnType::Terminal,
+            AuthConnType::PortForward,
+        ] {
             assert!(!is_live_authorized_remote_session(
                 &[conn(conn_type, key("123", 42))],
                 &key("123", 42)
