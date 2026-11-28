@@ -42,6 +42,29 @@ EOF
 
 cleanup_x86_64_pubspec_compat() {
   rm -f flutter/pubspec_overrides.yaml
+  restore_dialog_compat
+}
+
+# Flutter 3.44+ needs `selectAllOnFocus: false` in DialogTextField (committed); 3.29 has no such
+# parameter and never selected all on focus. Drop the line only for this build, then restore it.
+DIALOG_DART=flutter/lib/common/widgets/dialog.dart
+DIALOG_BACKUP=/tmp/bgdesk-dialog.dart.orig
+ensure_dialog_compat() {
+  grep -q 'selectAllOnFocus' "$DIALOG_DART" || return 0
+  cp "$DIALOG_DART" "$DIALOG_BACKUP"
+  sed -i '/selectAllOnFocus: isDesktop ? false : null,/d' "$DIALOG_DART"
+  if grep -q 'selectAllOnFocus' "$DIALOG_DART"; then
+    log "ERROR: could not remove selectAllOnFocus from $DIALOG_DART for Flutter 3.29"
+    exit 1
+  fi
+  log "dialog.dart: selectAllOnFocus removed for Flutter 3.29"
+}
+
+restore_dialog_compat() {
+  if [[ -f "$DIALOG_BACKUP" ]]; then
+    cp "$DIALOG_BACKUP" "$DIALOG_DART"
+    rm -f "$DIALOG_BACKUP"
+  fi
 }
 
 trap cleanup_x86_64_pubspec_compat EXIT
@@ -275,6 +298,7 @@ log "BGDesk Linux x86_64 compile starting (version ${VERSION}, FORCE_REBUILD=${F
 cleanup_x86_64_pubspec_compat
 clean_for_force_rebuild
 ensure_x86_64_pubspec_compat
+ensure_dialog_compat
 ensure_bridge
 build_rust
 build_deb
