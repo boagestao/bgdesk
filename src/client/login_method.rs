@@ -121,6 +121,22 @@ mod tests {
     }
 
     #[test]
+    fn outdated_customer_warning_is_shown_once_per_session() {
+        let session = Session::<FlutterHandler>::default();
+        session.warn_if_peer_outdated("1.5.1-3");
+        assert!(!session.lc.read().unwrap().peer_outdated_warned);
+        session.lc.write().unwrap().peer_outdated = true;
+        session.warn_if_peer_outdated("1.5.1-3");
+        assert!(session.lc.read().unwrap().peer_outdated_warned);
+        // A reconnect sets the flag again; the technician is not told a second time.
+        session.lc.write().unwrap().peer_outdated = true;
+        session.warn_if_peer_outdated("1.5.1-3");
+        assert!(session.lc.read().unwrap().peer_outdated_warned);
+        let text = crate::lang::translate("bgdesk-peer-outdated-tip".to_owned());
+        assert!(text.contains("{id}") && text.contains("{version}"), "{text}");
+    }
+
+    #[test]
     fn session_creation_initializes_login_method() {
         let remote_id = hbb_common::config::LocalConfig::get_remote_id();
         for method in ["", "request-approval"] {

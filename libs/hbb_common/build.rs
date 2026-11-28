@@ -5,6 +5,10 @@ fn main() {
 
     std::fs::create_dir_all(&out_dir).unwrap();
 
+    // gen_bgdesk_config prints its own rerun-if-changed, which replaces cargo's default of
+    // rerunning on any package change; list the protocol so edits to it are regenerated.
+    println!("cargo:rerun-if-changed=protos/rendezvous.proto");
+    println!("cargo:rerun-if-changed=build.rs");
     protobuf_codegen::Codegen::new()
         .pure()
         .out_dir(out_dir)

@@ -154,6 +154,8 @@ message PunchHoleResponse {
   int32 upnp_port = 10;
   bytes socket_addr_v6 = 11;
   string webrtc_sdp_answer = 12;
+  // BGDesk: the answering computer runs a BGDesk older than the server's minimum.
+  bool bgdesk_peer_outdated = 1000;
 }
 
 message ConfigUpdate {
@@ -189,6 +191,8 @@ message RelayResponse {
   bytes socket_addr_v6 = 10;
   int32 upnp_port = 11;
   string webrtc_sdp_answer = 12;
+  // BGDesk: the answering computer runs a BGDesk older than the server's minimum.
+  bool bgdesk_peer_outdated = 1000;
 }
 
 message SoftwareUpdate { string url = 1; }

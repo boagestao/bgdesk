@@ -852,6 +852,8 @@ impl Client {
         let my_nat_type = crate::get_nat_type(100).await;
         let mut is_local = false;
         let mut feedback = 0;
+        // BGDesk: set again from the server's answer to this attempt.
+        interface.get_lch().write().unwrap().peer_outdated = false;
         use hbb_common::protobuf::Enum;
         let nat_type = if interface.is_force_relay() {
             NatType::SYMMETRIC
@@ -1025,6 +1027,9 @@ impl Client {
                         } else {
                             peer_nat_type = ph.nat_type();
                             is_local = ph.is_local();
+                            if ph.bgdesk_peer_outdated {
+                                interface.get_lch().write().unwrap().peer_outdated = true;
+                            }
                             signed_id_pk = ph.pk.into();
                             relay_server = ph.relay_server;
                             peer_addr = AddrMangle::decode(&ph.socket_addr);
@@ -1057,6 +1062,9 @@ impl Client {
                             start.elapsed(),
                             rr.relay_server
                         );
+                        if rr.bgdesk_peer_outdated {
+                            interface.get_lch().write().unwrap().peer_outdated = true;
+                        }
                         start = Instant::now();
                         let mut connect_futures = Vec::new();
                         if let Some(s) = ipv6.0 {
@@ -2888,6 +2896,10 @@ pub struct LoginConfigHandler {
     // BGDesk: remote session: the grant the host issued at login; secondary connection: the
     // grant of the remote session it was opened from, sent in the login request.
     pub(crate) session_grant: Vec<u8>,
+    // BGDesk: the rendezvous server reported the peer below its minimum BGDesk version.
+    pub(crate) peer_outdated: bool,
+    // BGDesk: the technician was already told this session's peer must update.
+    pub(crate) peer_outdated_warned: bool,
     shared_password: Option<String>, // Store the shared password
     pub enable_trusted_devices: bool,
     pub record_state: bool,

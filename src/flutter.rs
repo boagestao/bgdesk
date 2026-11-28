@@ -993,6 +993,20 @@ impl InvokeUiSession for FlutterHandler {
     fn on_connected(&self, _conn_type: ConnType) {}
 
     fn msgbox(&self, msgtype: &str, title: &str, text: &str, link: &str, retry: bool) {
+        if msgtype == "custom-bgdesk-peer-outdated" {
+            // Informational: the session stays connected, so a toast instead of a dialog.
+            const PEER_OUTDATED_DURATION_MS: u32 = 15_000;
+            self.push_event(
+                "toast",
+                &[
+                    ("type", json!("info")),
+                    ("text", json!(text)),
+                    ("dur_msec", json!(PEER_OUTDATED_DURATION_MS)),
+                ],
+                &[],
+            );
+            return;
+        }
         if msgtype == "custom-error-trusted-device" {
             const ERROR_DURATION_MS: u32 = 10_000;
             self.push_event(

@@ -202,6 +202,28 @@ impl SessionPermissionConfig {
 }
 
 impl<T: InvokeUiSession> Session<T> {
+    /// BGDesk: the rendezvous server flags a customer below its minimum version; the connection
+    /// goes on and the technician is told once per session that the customer must update.
+    pub(crate) fn warn_if_peer_outdated(&self, peer_version: &str) {
+        let warn = {
+            let mut lc = self.lc.write().unwrap();
+            let warn = lc.peer_outdated && !lc.peer_outdated_warned;
+            lc.peer_outdated_warned |= warn;
+            warn
+        };
+        if warn {
+            let version = if peer_version.is_empty() {
+                "?"
+            } else {
+                peer_version
+            };
+            let text = crate::lang::translate("bgdesk-peer-outdated-tip".to_owned())
+                .replace("{id}", &self.get_id())
+                .replace("{version}", version);
+            self.msgbox("custom-bgdesk-peer-outdated", "Warning", &text, "");
+        }
+    }
+
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn get_permission_config(&self) -> SessionPermissionConfig {
         SessionPermissionConfig {
@@ -1874,6 +1896,7 @@ impl<T: InvokeUiSession> Interface for Session<T> {
             );
         }
         self.on_connected(self.lc.read().unwrap().conn_type);
+        self.warn_if_peer_outdated(&pi.version);
         #[cfg(windows)]
         {
             let mut path = std::env::temp_dir();

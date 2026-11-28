@@ -43,6 +43,12 @@ Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
   criptografado da sessão (campo 1000 de `LoginRequest`/`LoginResponse`). Preserve
   `SessionGrant`, `live_remote_session_auth`, `session_grant` no token de `get_conn_token`
   e o número 1000 desses campos ao integrar mudanças de login ou do `message.proto` do upstream.
+- Versão mínima no servidor (`bgdesk-server`, `--min-version`): técnico desatualizado
+  é recusado pelo próprio servidor; cliente desatualizado conecta e o servidor marca
+  `bgdesk_peer_outdated` (campo 1000 de `PunchHoleResponse`/`RelayResponse` em
+  `libs/hbb_common/protos/rendezvous.proto`). O app mostra uma notificação por sessão
+  (`warn_if_peer_outdated`, chave `bgdesk-peer-outdated-tip`). Preserve esses campos e o
+  `rerun-if-changed` do proto no `build.rs` do `hbb_common`.
 - Removidos novamente: READMEs/CONTRIBUTING traduzidos, `GEMINI.md`, template de PR e
   `pr-evidence-check.yml` do upstream, `pubspec.lock` e o patch duplicado do mfx-dispatch.
 
