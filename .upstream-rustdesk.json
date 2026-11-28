@@ -1,16 +1,21 @@
 {
   "repository": "https://github.com/rustdesk/rustdesk",
   "ref": "master",
-  "commit": "53996e3c404ea5083df0775057e4149e49102084",
-  "version": "1.5.1",
+  "commit": "1210eb292c7b91b2435b7f53b5e4ae57a3805cca",
+  "version": "1.5.3",
   "hbb_common": {
     "repository": "https://github.com/rustdesk/hbb_common",
-    "commit": "5d52530b636fb296a324260b074780cf559e0093",
+    "commit": "450cc1d7b729cfa8d19b5a7527c9cc2fe54cf5eb",
     "layout": "vendored"
   },
   "import_base": {
     "ref": "1.4.8",
     "commit": "3c574a41821170f89f38141a493e127145dbf82d",
     "hbb_common_commit": "387603f47cbb15c0d3dc3d67ae3396d3eb707daf"
+  },
+  "previous_sync": {
+    "commit": "53996e3c404ea5083df0775057e4149e49102084",
+    "version": "1.5.1",
+    "hbb_common_commit": "5d52530b636fb296a324260b074780cf559e0093"
   }
 }

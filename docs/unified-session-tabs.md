@@ -38,6 +38,13 @@ da janela principal.
 A barra flutuante remota tem um botão direto de transferência de arquivos,
 imediatamente antes do chat; o menu de controles não repete essa opção.
 O botão preserva o token da conexão e abre/seleciona a aba de arquivos do destino.
+Uma aba de sessão registra a aba selecionada quando a conexão foi iniciada.
+Se ela fechar sem nunca ter conectado (falha da nova conexão confirmada com OK,
+cancelamento ou X durante a conexão), a seleção volta para essa aba de origem,
+normalmente Início, e não para a última aba aberta. Se a origem não existir
+mais, seleciona Início. Sessões que já conectaram mantêm a regra anterior
+(aba vizinha), e uma falha em segundo plano não muda a seleção. "Conectou" é
+`ffiModel.pi.isSet` da FFI da aba.
 O botão `+` do suporte seleciona Início, limpa o ID de destino e foca o campo
 para uma nova conexão. Ele também libera a captura da aba anterior. Uma resposta
 atrasada que carrega o último ID não pode preencher novamente o campo limpo.
@@ -57,7 +64,10 @@ atrasada que carrega o último ID não pode preencher novamente o campo limpo.
   Aguarda seu registro antes de tratar deep links recebidos no primeiro frame.
   O host não substitui o handler IPC da página Início.
 - `DesktopTabController` desativa a aba anterior **antes** de mudar a seleção.
-  Remover uma aba em segundo plano preserva a aba selecionada. Saltos de página
+  Remover uma aba em segundo plano preserva a aba selecionada. Ao remover a aba
+  selecionada, `unestablishedReturnIndex` usa `TabInfo.openerKey` e
+  `TabInfo.isEstablished` (preenchidos pelo host e pelas abas de terminal) para
+  voltar à origem de uma conexão que nunca conectou. Saltos de página
   atrasados verificam novamente a chave e o índice desejados.
 - `RemotePage` escuta os eventos da janela principal via `window_manager`;
   janelas legadas ainda recebem `desktop_multi_window`. Foco e tela cheia não
@@ -191,7 +201,7 @@ duas revisões; não publicar um pacote falso só para testar.
 
 ## Publicação e reaproveitamento
 
-Tags usam `v1.5.1-3`. O feed `updates/<edição>/latest.json` contém a versão
+Tags usam `v<versão>` (atual: `v1.5.3-1`). O feed `updates/<edição>/latest.json` contém a versão
 canônica, a lista de arquivos e a assinatura Ed25519. O aplicativo verifica o
 próprio feed e seleciona seu pacote sem buscar metadados em pastas de versão.
 Não criar novas pastas por atualização. Pacotes permanecem uma única vez na raiz

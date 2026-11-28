@@ -72,9 +72,11 @@ mixin TerminalTabsMixin<T extends StatefulWidget> on State<T> {
     required String peerId,
     required int terminalId,
     String? password,
+    String loginMethod = '',
     bool? isSharedPassword,
     bool? forceRelay,
     String? connToken,
+    String? openerKey,
   }) {
     final tabKey =
         '${unifiedTerminalTabs ? 'terminal:' : ''}${peerId}_$terminalId';
@@ -92,6 +94,7 @@ mixin TerminalTabsMixin<T extends StatefulWidget> on State<T> {
       terminalId: terminalId,
       tabKey: tabKey,
       password: password,
+      loginMethod: loginMethod,
       isSharedPassword: isSharedPassword,
       tabController: tabController,
       forceRelay: forceRelay,
@@ -115,6 +118,10 @@ mixin TerminalTabsMixin<T extends StatefulWidget> on State<T> {
       page: page,
       sessionId: () => page.initializedFfi?.sessionId,
       onDeactivate: page.deactivateInput,
+      openerKey: unifiedTerminalTabs ? openerKey : null,
+      isEstablished: unifiedTerminalTabs
+          ? () => page.initializedFfi?.ffiModel.pi.isSet.isTrue ?? false
+          : null,
     );
   }
 
@@ -367,9 +374,11 @@ mixin TerminalTabsMixin<T extends StatefulWidget> on State<T> {
       peerId: args['id'],
       terminalId: terminalId,
       password: args['password'],
+      loginMethod: args['loginMethod'] ?? '',
       isSharedPassword: args['isSharedPassword'],
       forceRelay: args['forceRelay'],
       connToken: args['connToken'],
+      openerKey: tabController.selectedTab?.key,
     ));
   }
 
@@ -537,6 +546,7 @@ mixin TerminalTabsMixin<T extends StatefulWidget> on State<T> {
           peerId: id,
           terminalId: terminalId,
           password: args['password'],
+          loginMethod: args['loginMethod'] ?? '',
           isSharedPassword: args['isSharedPassword'],
           forceRelay: args['forceRelay'],
           connToken: args['connToken'],
@@ -750,6 +760,7 @@ mixin TerminalTabsMixin<T extends StatefulWidget> on State<T> {
         peerId: peerId,
         terminalId: newTerminalId,
         password: page.password,
+        loginMethod: page.loginMethod,
         isSharedPassword: page.isSharedPassword,
         forceRelay: page.forceRelay,
         connToken: page.connToken,
@@ -837,6 +848,7 @@ class _TerminalTabPageState extends State<TerminalTabPage>
       peerId: params['id'],
       terminalId: terminalId,
       password: params['password'],
+      loginMethod: params['loginMethod'] ?? '',
       isSharedPassword: params['isSharedPassword'],
       forceRelay: params['forceRelay'],
       connToken: params['connToken'],

@@ -171,6 +171,7 @@ class _DesktopTabPageState extends State<DesktopTabPage>
       }
     } else {
       if (type == WindowType.RemoteDesktop) ConnectionTypeState.init(id);
+      final openerKey = tabController.selectedTab?.key;
       final Widget page;
       final IconData icon;
       switch (type) {
@@ -181,6 +182,7 @@ class _DesktopTabPageState extends State<DesktopTabPage>
               id: id,
               tabKey: key,
               password: args['password'],
+              loginMethod: args['loginMethod'] ?? '',
               isSharedPassword: args['isSharedPassword'],
               forceRelay: args['forceRelay'],
               switchUuid: args['switch_uuid'],
@@ -193,6 +195,7 @@ class _DesktopTabPageState extends State<DesktopTabPage>
               id: id,
               tabKey: key,
               password: args['password'],
+              loginMethod: args['loginMethod'] ?? '',
               isSharedPassword: args['isSharedPassword'],
               forceRelay: args['forceRelay'],
               connToken: args['connToken'],
@@ -204,6 +207,7 @@ class _DesktopTabPageState extends State<DesktopTabPage>
               id: id,
               tabKey: key,
               password: args['password'],
+              loginMethod: args['loginMethod'] ?? '',
               isSharedPassword: args['isSharedPassword'],
               forceRelay: args['forceRelay'],
               connToken: args['connToken'],
@@ -216,6 +220,7 @@ class _DesktopTabPageState extends State<DesktopTabPage>
               id: id,
               tabKey: key,
               password: args['password'],
+              loginMethod: args['loginMethod'] ?? '',
               isSharedPassword: args['isSharedPassword'],
               forceRelay: args['forceRelay'],
               connToken: args['connToken'],
@@ -236,6 +241,8 @@ class _DesktopTabPageState extends State<DesktopTabPage>
                 ? page.deactivateInput
                 : null,
         sessionId: () => _pageFfi(page)?.sessionId,
+        openerKey: openerKey,
+        isEstablished: () => _pageFfi(page)?.ffiModel.pi.isSet.isTrue ?? false,
         onTabCloseButton: () async {
           if (!await desktopTryShowTabAuditDialogCloseCancelled(
               id: key, tabController: tabController)) {

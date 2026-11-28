@@ -1,5 +1,5 @@
 Name:       bgdesk
-Version:    1.5.1
+Version:    1.5.3
 Release:    0
 Summary:    BGDesk with unattended Wayland and X11 access
 License:    GPL-3.0

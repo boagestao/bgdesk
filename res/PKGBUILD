@@ -1,5 +1,5 @@
 pkgname=bgdesk
-pkgver=1.5.1
+pkgver=1.5.3
 pkgrel=0
 epoch=
 pkgdesc="BGDesk remote desktop with unattended Wayland and X11 access"

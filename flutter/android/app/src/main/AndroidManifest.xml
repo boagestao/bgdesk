@@ -26,6 +26,7 @@
     </queries>
 
     <application
+        android:name=".MainApplication"
         android:icon="@mipmap/ic_launcher"
         android:label="BGDesk"
         android:requestLegacyExternalStorage="true"

@@ -38,6 +38,10 @@ class TabInfo {
   // Runs synchronously before another tab can acquire native input.
   final VoidCallback? onDeactivate;
   final SessionID? Function()? sessionId;
+  // Main window sessions: the tab that was selected when this connection was
+  // started, and whether the connection ever reached the peer.
+  final String? openerKey;
+  final bool Function()? isEstablished;
 
   TabInfo(
       {required this.key,
@@ -49,6 +53,8 @@ class TabInfo {
       this.onTap,
       this.onDeactivate,
       this.sessionId,
+      this.openerKey,
+      this.isEstablished,
       required this.page});
 }
 
@@ -153,15 +159,33 @@ class DesktopTabController {
       ++_selectionGeneration;
       deactivateSelected();
     }
-    final toIndex = index < currentSelected
-        ? currentSelected - 1
-        : min(currentSelected, max(0, len - 2));
-    state.value.tabs.removeAt(index);
+    final removed = state.value.tabs.removeAt(index);
+    final toIndex = (index == currentSelected
+            ? unestablishedReturnIndex(removed, state.value.tabs)
+            : null) ??
+        (index < currentSelected
+            ? currentSelected - 1
+            : min(currentSelected, max(0, len - 2)));
     state.value.scrollController.itemCount = state.value.tabs.length;
     state.value.selected = toIndex;
     state.refresh();
     jumpTo(toIndex);
     onRemoved?.call(index, key);
+  }
+
+  /// A selected session that closes before it ever connected (for example, a
+  /// new connection that failed) returns to the tab it was started from, or to
+  /// Home when that tab is gone, instead of the neighbouring session tab.
+  @visibleForTesting
+  static int? unestablishedReturnIndex(TabInfo removed, List<TabInfo> tabs) {
+    final isEstablished = removed.isEstablished;
+    if (isEstablished == null || isEstablished()) return null;
+    for (final key in [removed.openerKey, kTabLabelHomePage]) {
+      if (key == null || key == removed.key) continue;
+      final index = tabs.indexWhere((tab) => tab.key == key);
+      if (index >= 0) return index;
+    }
+    return null;
   }
 
   /// For addTab, tabPage has not been initialized, set [callOnSelected] to false,
@@ -422,7 +446,10 @@ class _DesktopTabState extends State<DesktopTab>
   void onWindowMinimize() {
     controller.deactivateSelected();
     stateGlobal.setMinimized(true);
-    stateGlobal.setMaximized(false);
+    // GTK preserves maximization and may restore without a maximize event.
+    if (!isLinux) {
+      stateGlobal.setMaximized(false);
+    }
     super.onWindowMinimize();
   }
 

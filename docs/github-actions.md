@@ -331,8 +331,8 @@ timestamp. A arquitetura PE32, versão do executável e abertura de janela Scite
 são verificadas antes de salvar os artefatos e enviá-los à release `v<versão>`.
 Win32 cliente e suporte passaram no run 39428395944, incluindo assinatura,
 janela Sciter e conferência dos quatro pacotes. Win32 está integrado à matriz
-`all` e à distribuição R2. A base acompanha o RustDesk upstream (1.5.1), com revisões funcionais BGDesk
-`1.5.1-1`, `1.5.1-2` etc., autorizadas pelo usuário. Consulte
+`all` e à distribuição R2. A base acompanha o RustDesk upstream (1.5.3), com revisões funcionais BGDesk
+`1.5.3-1`, `1.5.3-2` etc., autorizadas pelo usuário. Consulte
 [abas e revisões](unified-session-tabs.md), inclusive a migração manual inicial.
 A publicação existente da 1.5.1 é preservada pelo bloqueio de imutabilidade. São seis runners,
 13 conjuntos de artefatos e 26 pacotes internos. O cache vcpkg é reconciliado

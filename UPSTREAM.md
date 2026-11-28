@@ -1,12 +1,44 @@
 # Sincronização BGDesk / RustDesk
 
-A versão 1.5.1 do código foi integrada de `rustdesk/rustdesk`, branch `master`,
-commit `53996e3c404ea5083df0775057e4149e49102084` (16/10/2026). As referências completas estão em
-[.upstream-rustdesk.json](.upstream-rustdesk.json).
+A versão 1.5.3 do código foi integrada de `rustdesk/rustdesk`, branch `master`,
+commit `1210eb292c7b91b2435b7f53b5e4ae57a3805cca` (28/11/2026), com
+`hbb_common` em `450cc1d7b729cfa8d19b5a7527c9cc2fe54cf5eb`. As referências
+completas estão em [.upstream-rustdesk.json](.upstream-rustdesk.json).
 
-O histórico inicial do BGDesk contém um snapshot da versão 1.4.8. Esta integração
-usou essa versão como base de comparação de três vias e registra o commit real
-do RustDesk como segundo pai do merge, mantendo também o histórico do BGDesk.
+A sincronização anterior (1.5.1, commit `53996e3c4`) é a base de três vias
+desta integração; o commit real do RustDesk é o segundo pai do merge. O
+histórico inicial do BGDesk contém um snapshot da versão 1.4.8.
+
+## Decisões da integração 1.5.3
+
+Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
+
+- DRM no Linux: o upstream passou a exigir `allow-drm-capture` (padrão desligado).
+  O BGDesk mantém a captura DRM do Wayland ligada por padrão nos pacotes nativos:
+  `DEFAULT_SETTINGS` do `hbb_common` define `allow-drm-capture=Y` no Linux, e o
+  usuário ainda pode desligar (grava `N`). Empacotamento DEB/RPM/Arch, `build.py`
+  e `flutter-build.yml` seguem o fluxo DRM próprio do BGDesk
+  (`scripts/stage-linux-drm.py`). O aviso experimental de Wayland continua omitido.
+- Servidor de API fixo do BGDesk (`get_api_server_`) e remoção de segredos de
+  servidor nas opções/IPC (`Config2::into_public` também no snapshot de dispositivos
+  confiáveis). `websocket-port` vale para os servidores compilados do BGDesk, pois
+  não existe `EXE_RENDEZVOUS_SERVER`. A mensagem de falha TCP continua sem o endereço do servidor,
+  preservando a causa na cadeia do erro.
+- Abas unificadas: o novo `loginMethod` é repassado ao host e às abas de terminal.
+  Após o login, o diálogo de espera por aprovação do upstream mantém o fechamento
+  vinculado ao `sessionId`.
+- Flutter 3.47 compila as fontes commitadas: a correção de cursor em
+  `DialogTextField` (`selectAllOnFocus`) foi aplicada diretamente.
+- Android: `MainApplication.kt` e `android:name=".MainApplication"` foram restaurados.
+  A nova transferência por pastas SAF e o verificador TLS da plataforma dependem
+  do contexto da aplicação.
+- Windows: o runner Flutter trata `--service-control` antes de carregar `libbgdesk.dll`.
+- macOS: entitlements com câmera (View Camera) somados à desabilitação de validação de bibliotecas.
+- Traduções: chaves e textos `RustDesk` são renomeados para `BGDesk`, inclusive
+  `BGDesk storage`. As chaves próprias, como `connection_failed_check_internet`,
+  são preservadas. `selinux_tip` saiu junto com o cartão removido no upstream.
+- Removidos novamente: READMEs/CONTRIBUTING traduzidos, `GEMINI.md`, template de PR e
+  `pr-evidence-check.yml` do upstream, `pubspec.lock` e o patch duplicado do mfx-dispatch.
 
 ## Personalizações mantidas
 
@@ -41,8 +73,8 @@ versionados, usando o commit anterior do manifesto como base. Resolva os
 conflitos mantendo as personalizações acima e atualize o manifesto.
 `scripts/update-rustdesk.sh` é um auxiliar de cópia e relatório; seus avisos de
 merge manual devem ser resolvidos antes de finalizar uma atualização.
-O script de branding preserva versões. A base upstream é 1.5.1, enquanto a
-revisão do aplicativo é 1.5.1-3 (Flutter 1.5.1-3+71); não redefinir a revisão
+O script de branding preserva versões. A base upstream é 1.5.3, enquanto a
+revisão do aplicativo é 1.5.3-1 (Flutter 1.5.3-1+72); não redefinir a revisão
 nem os locks ao reaplicar branding. A primeira migração é manual.
 
 ## Atualizador assinado
@@ -87,10 +119,18 @@ flutter test --platform chrome test/floating_mouse_hold_test.dart
 Regere a ponte após mudanças em `src/flutter_ffi.rs` com
 `bash scripts/generate-bridge.sh` antes de compilar ou testar o Flutter.
 
-Validação da integração em macOS arm64: checagens Rust das edições padrão e
-`incoming-only`, 30 testes de configuração, 9 de metadados assinados, 6 de
-URLs/atualização manual, 4 do leitor portátil, 14 das ferramentas Python,
-117 testes Flutter nativos, 3 testes Flutter no Chrome e 83 verificações de
-empacotamento passaram. A análise Flutter não encontrou erros; ainda aponta
-avisos de lint e APIs depreciadas. Builds completos para distribuição e testes
-em Windows, Linux, Android e iOS não foram executados nesta sincronização.
+Validação da integração 1.5.3 em macOS arm64: `cargo check --release` das
+edições padrão e `incoming-only`, ponte regenerada, 30 testes de configuração do
+`hbb_common`, 16 de metadados/atualização Rust, 224 testes Flutter (2 pulados),
+`flutter analyze` sem erros, 102 testes Python de CI, 26 de `res/update` e as 91
+verificações de caminhos Linux passaram.
+
+Falhas conhecidas no `cargo test --lib` completo local: testes que abrem TCP em
+`127.0.0.1` (`kx_tests`, `secure_tcp`, `connection`, `io_loop`) leem a
+configuração real do BGDesk da máquina e vão por WebSocket quando ela o habilita.
+`websocket::tests::test_check_ws` depende do `api-server` fixo do BGDesk. Os testes
+de dispositivos confiáveis trocam `APP_NAME` para isolar a configuração; com eles no
+mesmo processo, `bgdesk_public_update_channel...` e
+`latest_feed_announces_only_newer...` falham, mas passam isolados (`cargo test --lib update_metadata`).
+Builds completos de distribuição e testes em Windows, Linux, Android e iOS não
+foram executados nesta sincronização.

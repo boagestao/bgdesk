@@ -18,7 +18,7 @@ AppDir:
     id: br.com.boagestao.BGDesk
     name: BGDesk
     icon: bgdesk
-    version: 1.5.1
+    version: 1.5.3
     exec: usr/share/bgdesk/bgdesk
     exec_args: $@
   apt:

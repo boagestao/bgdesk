@@ -12,15 +12,15 @@
 #   BGDESK_DIR      caminho do repo BGDesk (padrão: raiz do projeto)
 #   RUSTDESK_DIR    caminho do RustDesk upstream (padrão: ~/dev/rustdesk)
 #   RUSTDESK_TAG    tag/commit upstream (padrão: commit de .upstream-rustdesk.json)
-#   TARGET_VERSION  versão alvo BGDesk (padrão: 1.5.1)
+#   TARGET_VERSION  versão alvo BGDesk (padrão: 1.5.3)
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BGDESK_DIR="${BGDESK_DIR:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 RUSTDESK_DIR="${RUSTDESK_DIR:-$HOME/dev/rustdesk}"
-RUSTDESK_TAG="${RUSTDESK_TAG:-53996e3c404ea5083df0775057e4149e49102084}"
-TARGET_VERSION="${TARGET_VERSION:-1.5.1}"
+RUSTDESK_TAG="${RUSTDESK_TAG:-1210eb292c7b91b2435b7f53b5e4ae57a3805cca}"
+TARGET_VERSION="${TARGET_VERSION:-1.5.3}"
 UPDATE_BRANCH="update/rustdesk-${TARGET_VERSION}"
 DRY_RUN=false
 FORCE_COPY=false

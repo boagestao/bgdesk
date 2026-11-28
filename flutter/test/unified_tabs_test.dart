@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/generated_bridge.dart';
 import 'package:flutter_hbb/common.dart' as common;
+import 'package:flutter_hbb/consts.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
@@ -111,6 +112,81 @@ void main() {
     expect(releases, ['remote:B']);
     expect(controller.selectedTab?.key, 'remote:A');
     await tester.pump(const Duration(milliseconds: 110));
+  });
+
+  group('a session that never connected', () {
+    DesktopTabController controllerWith(
+        {required String opener, required bool Function() established}) {
+      final controller = DesktopTabController(tabType: DesktopTabType.main);
+      controller.onRemoved = (_, __) {};
+      controller.add(TabInfo(
+          key: kTabLabelHomePage,
+          label: kTabLabelHomePage,
+          closable: false,
+          page: const SizedBox()));
+      controller.add(TabInfo(
+          key: 'remote:A',
+          label: 'remote:A',
+          openerKey: kTabLabelHomePage,
+          isEstablished: () => true,
+          page: const SizedBox()));
+      controller.add(TabInfo(
+          key: 'remote:B',
+          label: 'remote:B',
+          openerKey: opener,
+          isEstablished: established,
+          page: const SizedBox()));
+      return controller;
+    }
+
+    testWidgets('returns to Home after a failed connection started there',
+        (tester) async {
+      final controller = controllerWith(
+          opener: kTabLabelHomePage, established: () => false);
+      expect(controller.selectedTab?.key, 'remote:B');
+      controller.closeBy('remote:B');
+      expect(controller.selectedTab?.key, kTabLabelHomePage);
+      await tester.pump(const Duration(milliseconds: 110));
+    });
+
+    testWidgets('returns to the session tab that started it', (tester) async {
+      final controller =
+          controllerWith(opener: 'remote:A', established: () => false);
+      controller.jumpToByKey('remote:B');
+      controller.closeBy('remote:B');
+      expect(controller.selectedTab?.key, 'remote:A');
+      await tester.pump(const Duration(milliseconds: 110));
+    });
+
+    testWidgets('falls back to Home when its opener was closed',
+        (tester) async {
+      final controller =
+          controllerWith(opener: 'remote:A', established: () => false);
+      controller.closeBy('remote:A');
+      expect(controller.selectedTab?.key, 'remote:B');
+      controller.closeBy('remote:B');
+      expect(controller.selectedTab?.key, kTabLabelHomePage);
+      await tester.pump(const Duration(milliseconds: 110));
+    });
+
+    testWidgets('closing an established session keeps the neighbour tab',
+        (tester) async {
+      final controller = controllerWith(
+          opener: kTabLabelHomePage, established: () => true);
+      controller.closeBy('remote:B');
+      expect(controller.selectedTab?.key, 'remote:A');
+      await tester.pump(const Duration(milliseconds: 110));
+    });
+
+    testWidgets('a failure in the background preserves the selection',
+        (tester) async {
+      final controller = controllerWith(
+          opener: kTabLabelHomePage, established: () => false);
+      controller.jumpToByKey('remote:A');
+      controller.closeBy('remote:B');
+      expect(controller.selectedTab?.key, 'remote:A');
+      await tester.pump(const Duration(milliseconds: 110));
+    });
   });
 
   testWidgets('client connection-manager tabs remain removable by the core',
