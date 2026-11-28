@@ -2971,8 +2971,11 @@ impl LoginConfigHandler {
         let mut sid = 0;
         if let Some(token) = conn_token {
             sid = token.session_id;
-            self.password = token.password; // use as last password
-            self.password_source = token.password_source;
+            // A token from a click-accepted session has no password: keep the saved one.
+            if !token.password.is_empty() {
+                self.password = token.password; // use as last password
+                self.password_source = token.password_source;
+            }
         }
         if sid == 0 {
             sid = rand::random();
@@ -3949,8 +3952,11 @@ impl LoginConfigHandler {
             .unwrap_or(false)
     }
 
+    /// Lets another connection to the same peer reuse this session's authorization. A session
+    /// accepted by a click has no password, so its token carries only the session id; BGDesk
+    /// hosts let a file transfer from a live, authorized remote session with that id in.
     pub fn get_conn_token(&self) -> Option<String> {
-        if self.password.is_empty() {
+        if self.password.is_empty() && self.session_id == 0 {
             return None;
         }
         serde_json::to_string(&ConnToken {

@@ -571,7 +571,8 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
   }
 
   // https://github.com/rustdesk/rustdesk/pull/9731
-  // Does not work for connection established by "accept".
+  // A session established by "accept" has no password: its token carries only the
+  // session id, which BGDesk hosts accept for file transfer while that session is live.
   connectWithToken(
       {bool isFileTransfer = false,
       bool isViewCamera = false,

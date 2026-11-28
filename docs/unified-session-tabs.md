@@ -38,6 +38,14 @@ da janela principal.
 A barra flutuante remota tem um botão direto de transferência de arquivos,
 imediatamente antes do chat; o menu de controles não repete essa opção.
 O botão preserva o token da conexão e abre/seleciona a aba de arquivos do destino.
+Uma sessão aceita por clique não tem senha: o token leva só o ID aleatório da sessão.
+O host BGDesk autoriza uma transferência de arquivos que chega com o mesmo
+controlador (ID e nome) e o mesmo ID de sessão enquanto a sessão remota estiver
+conectada e autorizada (`is_file_transfer_from_live_remote_session`), sem pedir
+novo aceite. A permissão de transferência continua sendo verificada antes,
+e a conexão aparece no gerenciador de conexões. Encerrada a sessão remota, o ID
+não autoriza mais nada. Câmera, terminal e túnel continuam pedindo autorização.
+O host precisa estar nesta revisão; hosts anteriores pedem o aceite como antes.
 Uma aba de sessão registra a aba selecionada quando a conexão foi iniciada.
 Se ela fechar sem nunca ter conectado (falha da nova conexão confirmada com OK,
 cancelamento ou X durante a conexão), a seleção volta para essa aba de origem,

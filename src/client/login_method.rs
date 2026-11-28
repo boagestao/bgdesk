@@ -58,6 +58,52 @@ mod tests {
     }
 
     #[test]
+    fn click_accepted_session_token_carries_the_session_id_only() {
+        let mut accepted = client::LoginConfigHandler::default();
+        accepted.initialize(
+            format!("conn-token-test-{}", uuid::Uuid::new_v4()),
+            ConnType::DEFAULT_CONN,
+            None,
+            false,
+            None,
+            None,
+            None,
+            "",
+        );
+        assert!(accepted.password.is_empty());
+        let token = accepted.get_conn_token().expect("token without a password");
+
+        let mut transfer = client::LoginConfigHandler::default();
+        transfer.initialize(
+            format!("conn-token-test-{}", uuid::Uuid::new_v4()),
+            ConnType::FILE_TRANSFER,
+            None,
+            false,
+            None,
+            None,
+            Some(token),
+            "",
+        );
+        assert_eq!(transfer.session_id, accepted.session_id);
+        assert!(transfer.password.is_empty());
+
+        // An empty token password must not replace a password the session already holds.
+        transfer.password = vec![3; 32];
+        transfer.initialize(
+            transfer.id.clone(),
+            ConnType::FILE_TRANSFER,
+            None,
+            false,
+            None,
+            None,
+            accepted.get_conn_token(),
+            "",
+        );
+        assert_eq!(transfer.session_id, accepted.session_id);
+        assert_eq!(transfer.password, vec![3; 32]);
+    }
+
+    #[test]
     fn session_creation_initializes_login_method() {
         let remote_id = hbb_common::config::LocalConfig::get_remote_id();
         for method in ["", "request-approval"] {

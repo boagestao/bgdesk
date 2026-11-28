@@ -2723,6 +2723,15 @@ impl Connection {
         false
     }
 
+    /// BGDesk: a file transfer opened from inside a remote session that is still connected and
+    /// authorized here. The session key binds the controller's id, name and the random session
+    /// id that only that controller's live session knows (sent inside the encrypted login).
+    fn is_file_transfer_from_live_remote_session(&self) -> bool {
+        self.file_transfer.is_some()
+            && self.lr.session_id != 0
+            && is_live_authorized_remote_session(&AUTHED_CONNS.lock().unwrap(), &self.session_key())
+    }
+
     fn is_recent_session(&mut self, tfa: bool) -> bool {
         SESSIONS
             .lock()
@@ -3099,7 +3108,19 @@ impl Connection {
                 crate::get_builtin_option(keys::OPTION_ALLOW_LOGON_SCREEN_PASSWORD) == "Y"
                     && is_logon();
 
-            if (password::approve_mode() == ApproveMode::Click && !allow_logon_screen_password)
+            if self.is_file_transfer_from_live_remote_session() {
+                // The person here already let this controller in; opening file transfer from
+                // that session must not ask them to accept the same controller again.
+                log::info!("file transfer inherits the live remote session authorization");
+                self.set_conn_audit_primary_auth(ConnAuditPrimaryAuth::Click);
+                self.trusted_device = None;
+                self.require_2fa.take();
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
+            } else if (password::approve_mode() == ApproveMode::Click
+                && !allow_logon_screen_password)
                 || password::approve_mode() == ApproveMode::Both && !password::has_valid_password()
             {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -7032,6 +7053,13 @@ pub struct AuthedConn {
     pub printer: bool,
 }
 
+fn is_live_authorized_remote_session(conns: &[AuthedConn], key: &SessionKey) -> bool {
+    key.session_id != 0
+        && conns
+            .iter()
+            .any(|c| c.conn_type == AuthConnType::Remote && &c.session_key == key)
+}
+
 mod raii {
     // ALIVE_CONNS: all connections, including unauthorized connections
     // AUTHED_CONNS: all authorized connections
@@ -7377,6 +7405,40 @@ mod test {
 
     fn unauthorized_count() -> usize {
         UNAUTHORIZED_CONNS.lock().unwrap().len()
+    }
+
+    #[test]
+    fn file_transfer_reuses_only_a_live_remote_session_with_the_same_key() {
+        let key = |peer: &str, session_id| SessionKey {
+            peer_id: peer.to_owned(),
+            name: "Support".to_owned(),
+            session_id,
+        };
+        let conn = |conn_type, session_key| AuthedConn {
+            conn_id: 1,
+            conn_type,
+            session_key,
+            sender: mpsc::unbounded_channel().0,
+            printer: false,
+        };
+        let live = [conn(AuthConnType::Remote, key("123", 42))];
+        assert!(is_live_authorized_remote_session(&live, &key("123", 42)));
+        // Another session id, another controller, or no session id never inherits it.
+        assert!(!is_live_authorized_remote_session(&live, &key("123", 43)));
+        assert!(!is_live_authorized_remote_session(&live, &key("456", 42)));
+        assert!(!is_live_authorized_remote_session(
+            &[conn(AuthConnType::Remote, key("123", 0))],
+            &key("123", 0)
+        ));
+        // Only a remote session grants it, not another file transfer or terminal.
+        for conn_type in [AuthConnType::FileTransfer, AuthConnType::Terminal] {
+            assert!(!is_live_authorized_remote_session(
+                &[conn(conn_type, key("123", 42))],
+                &key("123", 42)
+            ));
+        }
+        // Once the remote session ends, its id grants nothing.
+        assert!(!is_live_authorized_remote_session(&[], &key("123", 42)));
     }
 
     #[test]
