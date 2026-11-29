@@ -715,7 +715,15 @@ String formatDurationToTime(Duration duration) {
   return "${totalTime.toString().padLeft(2, "0")}:${mins.toString().padLeft(2, "0")}:${secs.toString().padLeft(2, "0")}";
 }
 
-closeConnection({String? id, SessionID? sessionId}) {
+/// Delay before a Cancel closes its session after selecting Home; covers the tab controller's
+/// delayed page jump (100 ms) and a frame.
+const kCloseAfterHomeDelay = Duration(milliseconds: 150);
+
+/// [selectHomeFirst]: BGDesk's Cancel on a connection error or reconnect. When the session's
+/// tab is the selected one, Home shows first and the tab closes only afterwards, in the
+/// background, so the user never sees a neighbouring tab flash in between.
+closeConnection(
+    {String? id, SessionID? sessionId, bool selectHomeFirst = false}) {
   if (isAndroid || isIOS) {
     () async {
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
@@ -730,16 +738,22 @@ closeConnection({String? id, SessionID? sessionId}) {
       stateGlobal.isInMainPage = true;
     } else {
       final controller = Get.find<DesktopTabController>();
+      if (sessionId != null &&
+          selectHomeFirst &&
+          usesUnifiedSessionTabs &&
+          _isSessionTab(controller.selectedTab, sessionId) &&
+          controller.jumpToByKey(kTabLabelHomePage)) {
+        Future.delayed(kCloseAfterHomeDelay, () async {
+          await WidgetsBinding.instance.endOfFrame;
+          closeConnection(sessionId: sessionId);
+        });
+        return;
+      }
       if (sessionId != null) {
         // Never let a delayed error in a background session close the selected tab.
         var found = false;
         for (final tab in List<TabInfo>.of(controller.state.value.tabs)) {
-          final page = tab.page;
-          if (tab.sessionId?.call() == sessionId ||
-              page is desktop_remote.RemotePage &&
-                  page.initializedFfi?.sessionId == sessionId ||
-              page is desktop_file_manager.FileManagerPage &&
-                  page.initializedFfi?.sessionId == sessionId) {
+          if (_isSessionTab(tab, sessionId)) {
             controller.closeBy(tab.key);
             found = true;
           }
@@ -762,6 +776,16 @@ closeConnection({String? id, SessionID? sessionId}) {
           .closeBy(usesUnifiedSessionTabs && id != null ? 'remote:$id' : id);
     }
   }
+}
+
+bool _isSessionTab(TabInfo? tab, SessionID sessionId) {
+  if (tab == null) return false;
+  final page = tab.page;
+  return tab.sessionId?.call() == sessionId ||
+      page is desktop_remote.RemotePage &&
+          page.initializedFfi?.sessionId == sessionId ||
+      page is desktop_file_manager.FileManagerPage &&
+          page.initializedFfi?.sessionId == sessionId;
 }
 
 Future<void> windowOnTop(int? id) async {
@@ -1215,7 +1239,8 @@ void msgBox(SessionID sessionId, String type, String title, String text,
     ReconnectHandle? reconnect,
     int? reconnectTimeout,
     VoidCallback? onSubmit,
-    int? submitTimeout}) {
+    int? submitTimeout,
+    bool askToReconnect = false}) {
   dialogManager.dismissAll();
   if (type.contains('insecure-connection')) {
     Future<void> closeSession() async {
@@ -1281,6 +1306,44 @@ void msgBox(SessionID sessionId, String type, String title, String text,
     if (link.startsWith('http')) {
       launchUrl(Uri.parse(link));
     }
+  }
+
+  // BGDesk: a network failure offers Reconnect and Cancel instead of a lone OK. Cancel ends
+  // the connection the way OK did, from Home; Reconnect tries again once.
+  if (askToReconnect && reconnect != null) {
+    void cancelReconnect() {
+      dialogManager.dismissAll();
+      if (onSubmit != null) {
+        onSubmit.call();
+      } else if (!type.contains("custom") &&
+          desktopType != DesktopType.portForward) {
+        closeConnection(sessionId: sessionId, selectHomeFirst: true);
+      }
+    }
+
+    final enabled = true.obs;
+    void reconnectOnce() {
+      if (enabled.isFalse) return;
+      enabled.value = false;
+      reconnect(dialogManager, sessionId, false);
+    }
+
+    dialogManager.show(
+      (setState, close, context) => CustomAlertDialog(
+        title: null,
+        content: SelectionArea(child: msgboxContent(type, title, text)),
+        actions: [
+          if (link.isNotEmpty) dialogButton('JumpLink', onPressed: jumplink),
+          dialogButton('Cancel', onPressed: cancelReconnect, isOutline: true),
+          Obx(() => dialogButton('Reconnect',
+              onPressed: enabled.isTrue ? reconnectOnce : null)),
+        ],
+        onSubmit: reconnectOnce,
+        onCancel: cancelReconnect,
+      ),
+      tag: '$sessionId-$type-$title-$text-$link',
+    );
+    return;
   }
 
   if (type != "connecting" && type != "success" && !type.contains("nook")) {

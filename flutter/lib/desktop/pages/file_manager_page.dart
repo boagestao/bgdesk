@@ -115,7 +115,8 @@ class _FileManagerPageState extends State<FileManagerPage>
         forceRelay: widget.forceRelay);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _ffi.dialogManager.showLoading(translate('Connecting...'),
-          onCancel: () => closeConnection(sessionId: _ffi.sessionId));
+          onCancel: () => closeConnection(
+              sessionId: _ffi.sessionId, selectHomeFirst: true));
     });
     if (Get.isRegistered<FFI>(tag: 'ft_${widget.id}')) {
       Get.replace<FFI>(_ffi, tag: 'ft_${widget.id}');

@@ -56,6 +56,58 @@ final _constSessionId = Uuid().v4obj();
 // Empirical restart reconnect cadence: keep the last frame briefly and retry quickly.
 const _restartReconnectSilentDelaySecs = 5;
 
+/// BGDesk: how long an established session the network dropped keeps reconnecting on its
+/// own. After that, Reconnect and Cancel are offered, and every later attempt is the user's,
+/// with no limit: the host keeps letting the session back in until either side closes it.
+const kSilentReconnectWindowSecs = 10;
+
+/// BGDesk: what a connection error does to the session.
+enum ConnectionErrorAction {
+  /// An established session lost its link: reconnect without asking for a while. The host
+  /// lets it back in without a new approval while both sides kept it open, and asks again
+  /// otherwise.
+  resumeSilently,
+
+  /// The network failed: offer Reconnect and Cancel.
+  askToReconnect,
+
+  /// Anything else keeps the usual message box.
+  none,
+}
+
+/// [hasRetry] is Rust's `check_if_retry`, which leaves out the explicit closes (the peer
+/// disconnecting, a rejected approval, a wrong password). A failure to reach the servers is
+/// reported as `connection_failed_check_internet`, and the host may also read as offline
+/// while its link is down.
+ConnectionErrorAction connectionErrorAction({
+  required String type,
+  required String title,
+  required String text,
+  required bool hasRetry,
+  required bool established,
+}) {
+  if (type != 'error' || title != 'Connection Error') {
+    return ConnectionErrorAction.none;
+  }
+  final networkError = hasRetry || text == 'connection_failed_check_internet';
+  if (established && (networkError || text == 'Remote desktop is offline')) {
+    return ConnectionErrorAction.resumeSilently;
+  }
+  return networkError
+      ? ConnectionErrorAction.askToReconnect
+      : ConnectionErrorAction.none;
+}
+
+/// Seconds before the next silent attempt, [elapsed] after the link first dropped and with the
+/// usual doubling [backoffSecs]; null once the silent window is over. The last attempt starts
+/// no later than the window's end.
+int? silentReconnectDelaySecs(Duration elapsed, int backoffSecs) {
+  final remainingMs =
+      kSilentReconnectWindowSecs * 1000 - elapsed.inMilliseconds;
+  if (remainingMs <= 0) return null;
+  return min(max(backoffSecs, 1), max((remainingMs / 1000).ceil(), 1));
+}
+
 class CachedPeerData {
   Map<String, dynamic> updatePrivacyMode = {};
   Map<String, dynamic> peerInfo = {};
@@ -122,6 +174,8 @@ class FfiModel with ChangeNotifier {
   Timer? _restartReconnectDelayTimer;
   var _reconnects = 1;
   DateTime? _offlineReconnectStartTime;
+  // BGDesk: when an established session's link dropped; see kSilentReconnectWindowSecs.
+  DateTime? _silentReconnectStartTime;
   bool _androidDocumentPickerActive = false;
   bool _androidDocumentPickerInterruptedConnection = false;
   bool _viewOnly = false;
@@ -257,6 +311,7 @@ class FfiModel with ChangeNotifier {
     _inputBlocked = false;
     _timer?.cancel();
     _timer = null;
+    _silentReconnectStartTime = null;
     _androidDocumentPickerActive = false;
     _androidDocumentPickerInterruptedConnection = false;
     resetRestartReconnectState();
@@ -974,11 +1029,74 @@ class FfiModel with ChangeNotifier {
           sessionId, type, title, text, link, hasRetry, dialogManager);
     } else {
       var hasRetry = evt['hasRetry'] == 'true';
+      final action = connectionErrorAction(
+          type: type,
+          title: title,
+          text: text,
+          hasRetry: hasRetry,
+          established: _pi.isSet.isTrue);
+      if (action == ConnectionErrorAction.resumeSilently &&
+          _scheduleSilentReconnect(dialogManager, sessionId)) {
+        return;
+      }
+      if (action != ConnectionErrorAction.none) {
+        showReconnectOrCancel(sessionId, type, title, text, link, dialogManager);
+        return;
+      }
       if (!hasRetry) {
         hasRetry = shouldAutoRetryOnOffline(type, title, text);
       }
       showMsgBox(sessionId, type, title, text, link, hasRetry, dialogManager);
     }
+  }
+
+  /// BGDesk: brings back an established session after its link dropped, without a dialog,
+  /// for the first [kSilentReconnectWindowSecs]. Only the Connecting overlay shows, and its
+  /// Cancel closes the session. Returns false once that window is over; the window starts
+  /// again only after the session comes back.
+  bool _scheduleSilentReconnect(
+      OverlayDialogManager dialogManager, SessionID sessionId) {
+    final start = _silentReconnectStartTime ??= DateTime.now();
+    final delay =
+        silentReconnectDelaySecs(DateTime.now().difference(start), _reconnects);
+    if (delay == null) return false;
+    _timer?.cancel();
+    _reconnects = delay * 2;
+    dialogManager.dismissAll();
+    dialogManager.showLoading(translate('Connecting...'), onCancel: () {
+      _timer?.cancel();
+      _timer = null;
+      closeConnection(sessionId: sessionId, selectHomeFirst: true);
+    });
+    _timer = Timer(Duration(seconds: delay), () {
+      _timer = null;
+      if (parent.target?.closed != false) return;
+      reconnect(dialogManager, sessionId, false);
+    });
+    return true;
+  }
+
+  /// BGDesk: a network failure, before the session was established or once its silent
+  /// reconnect window is over. Reconnect tries once more, as many times as the user asks;
+  /// Cancel does what OK did (end-of-connection note, then back to where it started).
+  void showReconnectOrCancel(SessionID sessionId, String type, String title,
+      String text, String link, OverlayDialogManager dialogManager) {
+    _timer?.cancel();
+    _timer = null;
+    _reconnects = 1;
+    _offlineReconnectStartTime = null;
+    VoidCallback? onCancel;
+    if (parent.target != null &&
+        allowAskForNoteAtEndOfConnection(parent.target, false)) {
+      final ffi = parent.target!;
+      onCancel = () async {
+        await showConnEndAuditDialogCloseCanceled(
+            ffi: ffi, type: type, title: title, text: text);
+        closeConnection(sessionId: sessionId, selectHomeFirst: true);
+      };
+    }
+    msgBox(sessionId, type, title, text, link, dialogManager,
+        reconnect: reconnect, askToReconnect: true, onSubmit: onCancel);
   }
 
   void resetRestartReconnectState() {
@@ -1128,7 +1246,8 @@ class FfiModel with ChangeNotifier {
     clearPermissions();
     dialogManager.dismissAll();
     dialogManager.showLoading(translate('Connecting...'),
-        onCancel: () => closeConnection(sessionId: sessionId));
+        onCancel: () =>
+            closeConnection(sessionId: sessionId, selectHomeFirst: true));
   }
 
   Future<void> showRelayHintDialog(
@@ -1346,6 +1465,11 @@ class FfiModel with ChangeNotifier {
   /// Handle the peer info event based on [evt].
   handlePeerInfo(Map<String, dynamic> evt, String peerId, bool isCache) async {
     parent.target?.chatModel.voiceCallStatus.value = VoiceCallStatus.notStarted;
+    if (!isCache) {
+      // Logged in again: a later drop gets its own silent reconnect window.
+      _silentReconnectStartTime = null;
+      _reconnects = 1;
+    }
 
     _queryAuditGuid(peerId);
 

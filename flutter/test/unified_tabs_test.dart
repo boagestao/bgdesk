@@ -230,6 +230,51 @@ void main() {
     await tester.pump(const Duration(milliseconds: 110));
   });
 
+  testWidgets('Cancel shows Home before closing the selected session tab',
+      (tester) async {
+    final controller = DesktopTabController(tabType: DesktopTabType.main);
+    final remote = const Uuid().v4obj();
+    final background = const Uuid().v4obj();
+    common.desktopType = common.DesktopType.main;
+    Get.put<DesktopTabController>(controller);
+    addTearDown(() {
+      Get.delete<DesktopTabController>();
+      common.desktopType = null;
+    });
+    controller.onRemoved = (_, __) {};
+    controller.add(TabInfo(
+        key: kTabLabelHomePage,
+        label: kTabLabelHomePage,
+        closable: false,
+        page: const SizedBox()));
+    for (final entry in {'remote:B': background, 'remote:A': remote}.entries) {
+      controller.add(TabInfo(
+          key: entry.key,
+          label: entry.key,
+          page: const SizedBox(),
+          isEstablished: () => true,
+          sessionId: () => entry.value));
+    }
+    expect(controller.selectedTab?.key, 'remote:A');
+
+    common.closeConnection(sessionId: remote, selectHomeFirst: true);
+    // Home first, while the session tab is still there.
+    expect(controller.selectedTab?.key, kTabLabelHomePage);
+    expect(controller.length, 3);
+    await tester.pump(common.kCloseAfterHomeDelay);
+    await tester.pump();
+    await tester.pump();
+    expect(controller.state.value.tabs.map((t) => t.key),
+        [kTabLabelHomePage, 'remote:B']);
+    // Closed in the background, so Home stays selected (not the neighbour).
+    expect(controller.selectedTab?.key, kTabLabelHomePage);
+
+    // A session in the background closes where it is, without a detour.
+    common.closeConnection(sessionId: background, selectHomeFirst: true);
+    expect(controller.length, 1);
+    await tester.pump(const Duration(milliseconds: 110));
+  });
+
   testWidgets(
       'connection errors close all terminal siblings, preserving other tabs',
       (tester) async {

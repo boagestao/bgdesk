@@ -218,7 +218,8 @@ class _RemotePageState extends State<RemotePage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
       _ffi.dialogManager.showLoading(translate('Connecting...'),
-          onCancel: () => closeConnection(sessionId: sessionId));
+          onCancel: () => closeConnection(
+              sessionId: sessionId, selectHomeFirst: true));
     });
     WakelockManager.enable(_uniqueKey);
 

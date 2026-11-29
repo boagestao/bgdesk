@@ -43,6 +43,10 @@ Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
   criptografado da sessão (campo 1000 de `LoginRequest`/`LoginResponse`). Preserve
   `SessionGrant`, `live_remote_session_auth`, `session_grant` no token de `get_conn_token`
   e o número 1000 desses campos ao integrar mudanças de login ou do `message.proto` do upstream.
+  O mesmo segredo retoma a sessão remota após queda de rede sem novo aceite
+  (`RESUMABLE_GRANTS`, revogado em fechamentos explícitos). No Flutter, a reconexão
+  automática dura 10 s; depois, ou antes do primeiro login, aparece o diálogo
+  Reconectar/Cancelar (`connectionErrorAction`). Detalhes no guia de abas.
 - Versão mínima no servidor (`bgdesk-server`, `--min-version`): técnico desatualizado
   é recusado pelo próprio servidor; cliente desatualizado conecta e o servidor marca
   `bgdesk_peer_outdated` (campo 1000 de `PunchHoleResponse`/`RelayResponse` em
@@ -86,7 +90,7 @@ conflitos mantendo as personalizações acima e atualize o manifesto.
 `scripts/update-rustdesk.sh` é um auxiliar de cópia e relatório; seus avisos de
 merge manual devem ser resolvidos antes de finalizar uma atualização.
 O script de branding preserva versões. A base upstream é 1.5.3, enquanto a
-revisão do aplicativo é 1.5.3-2 (Flutter 1.5.3-2+73); não redefinir a revisão
+revisão do aplicativo é 1.5.3-3 (Flutter 1.5.3-3+74); não redefinir a revisão
 nem os locks ao reaplicar branding. A primeira migração é manual.
 
 ## Atualizador assinado

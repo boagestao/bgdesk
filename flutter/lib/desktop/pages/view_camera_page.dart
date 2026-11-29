@@ -155,7 +155,8 @@ class _ViewCameraPageState extends State<ViewCameraPage>
       if (!mounted) return;
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
       _ffi.dialogManager.showLoading(translate('Connecting...'),
-          onCancel: () => closeConnection(sessionId: sessionId));
+          onCancel: () => closeConnection(
+              sessionId: sessionId, selectHomeFirst: true));
     });
     WakelockManager.enable(_uniqueKey);
 
