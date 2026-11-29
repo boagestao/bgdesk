@@ -624,6 +624,13 @@ mod tests {
     #[test]
     fn test_check_ws() {
         let options = Config::get_options();
+        // BGDesk pins api-server and the rendezvous server (server secret options cannot be
+        // changed), so a domain endpoint's scheme follows the compiled api-server.
+        let domain = if Config::get_option("api-server").starts_with("https") {
+            "wss"
+        } else {
+            "ws"
+        };
         // enable websocket
         Config::set_option(keys::OPTION_ALLOW_WEBSOCKET.to_string(), "Y".to_string());
 
@@ -634,9 +641,9 @@ mod tests {
         assert_eq!(check_ws("127.0.0.1:21115"), "ws://127.0.0.1:21118");
         assert_eq!(check_ws("127.0.0.1:21116"), "ws://127.0.0.1:21118");
         assert_eq!(check_ws("127.0.0.1:21117"), "ws://127.0.0.1:21119");
-        assert_eq!(check_ws("rustdesk.com:21115"), "ws://rustdesk.com/ws/id");
-        assert_eq!(check_ws("rustdesk.com:21116"), "ws://rustdesk.com/ws/id");
-        assert_eq!(check_ws("rustdesk.com:21117"), "ws://rustdesk.com/ws/relay");
+        assert_eq!(check_ws("rustdesk.com:21115"), format!("{domain}://rustdesk.com/ws/id"));
+        assert_eq!(check_ws("rustdesk.com:21116"), format!("{domain}://rustdesk.com/ws/id"));
+        assert_eq!(check_ws("rustdesk.com:21117"), format!("{domain}://rustdesk.com/ws/relay"));
         // set relay-server without port
         Config::set_option("relay-server".to_string(), "127.0.0.1".to_string());
         Config::set_option(
@@ -655,11 +662,11 @@ mod tests {
             check_ws("[0:0:0:0:0:0:0:1]:21117"),
             "ws://[0:0:0:0:0:0:0:1]:21119"
         );
-        assert_eq!(check_ws("rustdesk.com:21115"), "wss://rustdesk.com/ws/id");
-        assert_eq!(check_ws("rustdesk.com:21116"), "wss://rustdesk.com/ws/id");
+        assert_eq!(check_ws("rustdesk.com:21115"), format!("{domain}://rustdesk.com/ws/id"));
+        assert_eq!(check_ws("rustdesk.com:21116"), format!("{domain}://rustdesk.com/ws/id"));
         assert_eq!(
             check_ws("rustdesk.com:21117"),
-            "wss://rustdesk.com/ws/relay"
+            format!("{domain}://rustdesk.com/ws/relay")
         );
         // set relay-server with default port
         Config::set_option("relay-server".to_string(), "127.0.0.1:21117".to_string());
@@ -668,11 +675,11 @@ mod tests {
         assert_eq!(check_ws("127.0.0.1:21117"), "ws://127.0.0.1:21119");
         // set relay-server with custom port
         Config::set_option("relay-server".to_string(), "127.0.0.1:34567".to_string());
-        assert_eq!(check_ws("rustdesk.com:21115"), "wss://rustdesk.com/ws/id");
-        assert_eq!(check_ws("rustdesk.com:21116"), "wss://rustdesk.com/ws/id");
+        assert_eq!(check_ws("rustdesk.com:21115"), format!("{domain}://rustdesk.com/ws/id"));
+        assert_eq!(check_ws("rustdesk.com:21116"), format!("{domain}://rustdesk.com/ws/id"));
         assert_eq!(
             check_ws("rustdesk.com:34567"),
-            "wss://rustdesk.com/ws/relay"
+            format!("{domain}://rustdesk.com/ws/relay")
         );
 
         // set custom-rendezvous-server without port
@@ -727,67 +734,31 @@ mod tests {
         assert_eq!(check_ws("127.0.0.1:21116"), "ws://127.0.0.1:21118");
         assert_eq!(check_ws("127.0.0.1:34567"), "ws://127.0.0.1:34569");
 
-        // set custom-rendezvous-server with custom port
-        Config::set_option(
-            "custom-rendezvous-server".to_string(),
-            "127.0.0.1:23456".to_string(),
-        );
-        Config::set_option("relay-server".to_string(), "".to_string());
-        Config::set_option("api-server".to_string(), "".to_string());
-        assert_eq!(check_ws("127.0.0.1:23455"), "ws://127.0.0.1:23458");
-        assert_eq!(check_ws("127.0.0.1:23456"), "ws://127.0.0.1:23458");
-        assert_eq!(check_ws("127.0.0.1:23457"), "ws://127.0.0.1:23459");
-        // set relay-server without port
-        Config::set_option("relay-server".to_string(), "127.0.0.1".to_string());
-        assert_eq!(check_ws("127.0.0.1:23455"), "ws://127.0.0.1:23458");
-        assert_eq!(check_ws("127.0.0.1:23456"), "ws://127.0.0.1:23458");
-        assert_eq!(check_ws("127.0.0.1:21117"), "ws://127.0.0.1:21119");
-        // set relay-server with default port
-        Config::set_option("relay-server".to_string(), "127.0.0.1:21117".to_string());
-        assert_eq!(check_ws("127.0.0.1:23455"), "ws://127.0.0.1:23458");
-        assert_eq!(check_ws("127.0.0.1:23456"), "ws://127.0.0.1:23458");
-        assert_eq!(check_ws("127.0.0.1:21117"), "ws://127.0.0.1:21119");
-        // set relay-server with custom port
-        Config::set_option("relay-server".to_string(), "127.0.0.1:34567".to_string());
-        assert_eq!(check_ws("127.0.0.1:23455"), "ws://127.0.0.1:23458");
-        assert_eq!(check_ws("127.0.0.1:23456"), "ws://127.0.0.1:23458");
-        assert_eq!(check_ws("127.0.0.1:34567"), "ws://127.0.0.1:34569");
+        // Upstream also checks a custom rendezvous server on a custom port here; BGDesk cannot
+        // configure one (custom-rendezvous-server is a server secret option), so it is not run.
 
-        // set websocket-port, a reverse proxy off the default port on our own servers
-        Config::set_option(
-            "custom-rendezvous-server".to_string(),
-            "rustdesk.com".to_string(),
-        );
-        Config::set_option("relay-server".to_string(), "relay.rustdesk.com".to_string());
-        Config::set_option(
-            "api-server".to_string(),
-            "https://rustdesk.com:8443".to_string(),
-        );
+        // set websocket-port, a reverse proxy off the default port on our own servers: the
+        // compiled BGDesk rendezvous server and the configured relay.
+        let own = Config::get_rendezvous_server();
+        let (own_host, _) = split_host_port(&own).unwrap();
+        Config::set_option("relay-server".to_string(), "relay.example.org".to_string());
         Config::set_option(keys::OPTION_WEBSOCKET_PORT.to_string(), "8443".to_string());
         assert_eq!(
-            check_ws("rustdesk.com:21116"),
-            "wss://rustdesk.com:8443/ws/id"
+            check_ws(&format!("{own_host}:21116")),
+            format!("{domain}://{own_host}:8443/ws/id")
         );
         assert_eq!(
-            check_ws("rustdesk.com:21117"),
-            "wss://rustdesk.com:8443/ws/relay"
+            check_ws(&format!("{own_host}:21117")),
+            format!("{domain}://{own_host}:8443/ws/relay")
         );
         assert_eq!(
-            check_ws("relay.rustdesk.com:21117"),
-            "wss://relay.rustdesk.com:8443/ws/relay"
+            check_ws("relay.example.org:21117"),
+            format!("{domain}://relay.example.org:8443/ws/relay")
         );
         // a peer's server or a relay on another host keeps the default port
-        assert_eq!(check_ws("example.com:21116"), "wss://example.com/ws/id");
-        assert_eq!(check_ws("example.com:21117"), "wss://example.com/ws/relay");
+        assert_eq!(check_ws("example.com:21116"), format!("{domain}://example.com/ws/id"));
+        assert_eq!(check_ws("example.com:21117"), format!("{domain}://example.com/ws/relay"));
         assert_eq!(check_ws("127.0.0.1:21116"), "ws://127.0.0.1:21118");
-        // with no custom server set, BGDesk falls back to its compiled servers, which are ours
-        Config::set_option("custom-rendezvous-server".to_string(), "".to_string());
-        let fallback = Config::get_rendezvous_server();
-        let (fallback_host, _) = split_host_port(&fallback).unwrap();
-        assert_eq!(
-            check_ws(&fallback),
-            format!("wss://{}:8443/ws/id", fallback_host)
-        );
         Config::set_options(options);
     }
     // A server-to-client frame is unmasked, so it can be put on the wire by hand: the header alone,

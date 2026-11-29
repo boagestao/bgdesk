@@ -17,11 +17,9 @@ mod recovery;
 const PASSWORD: &str = "permanent-test-password";
 
 pub(crate) fn initialize_config() {
-    static INITIALIZED: std::sync::Once = std::sync::Once::new();
-    INITIALIZED.call_once(|| {
-        *hbb_common::config::APP_NAME.write().unwrap() =
-            format!("RustDeskV2Test{}", uuid::Uuid::new_v4());
-    });
+    // hbb_common's isolated-test-config (enabled for test builds) already keeps every config
+    // file in a temporary directory. Renaming the app here would also change the branding the
+    // other tests check (BGDesk's public update channel depends on the app name).
 }
 
 fn proof(password: &str, token: &[u8]) -> host::LoginProof {

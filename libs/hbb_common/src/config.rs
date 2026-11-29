@@ -960,7 +960,18 @@ impl Config {
         }
     }
 
+    #[allow(unreachable_code)]
     pub fn path<P: AsRef<Path>>(p: P) -> PathBuf {
+        // Tests store and reload configs; they must never write the real configuration of the
+        // machine running them (they once replaced a developer's ID and enabled WebSocket).
+        #[cfg(any(test, feature = "isolated-test-config"))]
+        {
+            static TEST_CONFIG_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+            let dir = TEST_CONFIG_DIR.get_or_init(|| {
+                std::env::temp_dir().join(format!("bgdesk-hbb-common-tests-{}", std::process::id()))
+            });
+            return dir.join(p);
+        }
         #[cfg(any(target_os = "android", target_os = "ios"))]
         {
             let mut path: PathBuf = APP_DIR.read().unwrap().clone().into();

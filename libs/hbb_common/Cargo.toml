@@ -10,6 +10,9 @@ edition = "2018"
 default = []
 incoming-only = []
 webrtc = ["dep:webrtc"]
+# Test builds only (enabled through the app's dev-dependencies): keep every config file in a
+# temporary directory so tests never touch the real configuration of the machine running them.
+isolated-test-config = []
 
 [dependencies]
 # new flexi_logger failed on rustc 1.75

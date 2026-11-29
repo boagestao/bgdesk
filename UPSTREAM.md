@@ -137,12 +137,11 @@ edições padrão e `incoming-only`, ponte regenerada, 30 testes de configuraç�
 `flutter analyze` sem erros, 102 testes Python de CI, 26 de `res/update` e as 91
 verificações de caminhos Linux passaram.
 
-Falhas conhecidas no `cargo test --lib` completo local: testes que abrem TCP em
-`127.0.0.1` (`kx_tests`, `secure_tcp`, `connection`, `io_loop`) leem a
-configuração real do BGDesk da máquina e vão por WebSocket quando ela o habilita.
-`websocket::tests::test_check_ws` depende do `api-server` fixo do BGDesk. Os testes
-de dispositivos confiáveis trocam `APP_NAME` para isolar a configuração; com eles no
-mesmo processo, `bgdesk_public_update_channel...` e
-`latest_feed_announces_only_newer...` falham, mas passam isolados (`cargo test --lib update_metadata`).
+Os testes Rust nunca gravam a configuração real: `hbb_common` usa uma pasta temporária
+em `cfg(test)` e, nos testes do app, pela feature `isolated-test-config` (ligada só nas
+dev-dependencies). Antes disso, `cargo test` sobrescrevia `BGDesk.toml`/`BGDesk2.toml` da
+máquina (ID de teste `987654321` e `allow-websocket`), e as falhas de TCP local vinham disso.
+Preserve esse isolamento ao integrar testes do upstream. Com ele, `cargo test --lib`
+(289) e `cargo test -p hbb_common --lib` (107) passam por completo.
 Builds completos de distribuição e testes em Windows, Linux, Android e iOS não
 foram executados nesta sincronização.
