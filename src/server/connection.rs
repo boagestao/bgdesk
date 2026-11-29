@@ -195,6 +195,9 @@ lazy_static::lazy_static! {
     static ref SESSIONS: Arc::<Mutex<HashMap<SessionKey, Session>>> = Default::default();
     static ref ALIVE_CONNS: Arc::<Mutex<Vec<i32>>> = Default::default();
     pub static ref AUTHED_CONNS: Arc::<Mutex<Vec<AuthedConn>>> = Default::default();
+    // BGDesk: grants of remote sessions whose link dropped without either side closing them.
+    // Lock after AUTHED_CONNS when both are needed; see SessionGrant.
+    static ref RESUMABLE_GRANTS: Mutex<HashMap<SessionKey, Arc<SessionGrant>>> = Default::default();
     pub static ref CONTROL_PERMISSIONS_ARRAY: Arc::<Mutex<Vec<(i32, ControlPermissions)>>> = Default::default();
     static ref WAKELOCK_SENDER: Arc::<Mutex<std::sync::mpsc::Sender<(usize, usize)>>> = Arc::new(Mutex::new(start_wakelock_thread()));
     static ref WAKELOCK_KEEP_AWAKE_OPTION: Arc::<Mutex<Option<bool>>> = Default::default();
@@ -790,12 +793,15 @@ impl Connection {
                         ipc::Data::CmWindowClosed => {
                             conn.chat_unanswered = false; // seen
                             conn.file_transferred = false; //seen
+                            // The person's session is gone: a reconnect asks them again.
+                            conn.revoke_session_grant();
                             conn.on_close("connection manager window closed", true).await;
                             break;
                         }
                         ipc::Data::CmErr(e) => {
                             if e != "expected" {
                                 // cm closed before connection
+                                conn.revoke_session_grant();
                                 conn.on_close(&format!("connection manager error: {}", e), false).await;
                                 break;
                             }
@@ -1967,13 +1973,18 @@ impl Connection {
             (0, AuthConnType::Remote)
         };
         // Only an encrypted remote session issues a grant, so it never travels in the clear.
+        // A remote session resumed after its link dropped keeps the grant it had (and the token
+        // the controller already holds); see `live_remote_session_auth`.
+        let resumed_grant = self.session_grant.take();
         self.session_grant = (auth_conn_type == AuthConnType::Remote && self.stream.is_secured())
             .then(|| {
-                Arc::new(SessionGrant::new(
-                    self.keyboard,
-                    self.file,
-                    self.conn_audit_primary_auth,
-                ))
+                resumed_grant.unwrap_or_else(|| {
+                    Arc::new(SessionGrant::new(
+                        self.keyboard,
+                        self.file,
+                        self.conn_audit_primary_auth,
+                    ))
+                })
             });
         self.authed_conn_id = Some(self::raii::AuthedConnID::new(
             self.inner.id(),
@@ -2749,7 +2760,12 @@ impl Connection {
     /// stream is enough. Returns the session's authentication method for the audit.
     /// Each type's permission was checked before this; an administrator terminal still asks for
     /// the OS credentials through its own flow.
-    fn live_remote_session_auth(&self) -> Option<ConnAuditPrimaryAuth> {
+    ///
+    /// The same grant lets the remote session itself back in when its link dropped (network
+    /// failure, no close from either side) while this host kept running: the controller
+    /// reconnects without the person accepting again. A session closed on purpose by either
+    /// side, or a host restart, asks as usual.
+    fn live_remote_session_auth(&mut self) -> Option<ConnAuditPrimaryAuth> {
         let kind = if self.file_transfer.is_some() {
             AuthConnType::FileTransfer
         } else if self.view_camera {
@@ -2759,7 +2775,7 @@ impl Connection {
         } else if matches!(self.lr.union, Some(login_request::Union::PortForward(_))) {
             AuthConnType::PortForward
         } else {
-            return None;
+            AuthConnType::Remote
         };
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if should_use_terminal_os_login_scope(self.terminal, &self.lr.os_login.username) {
@@ -2768,12 +2784,29 @@ impl Connection {
         if !self.stream.is_secured() {
             return None;
         }
-        live_remote_session_auth(
-            &AUTHED_CONNS.lock().unwrap(),
+        let conns = AUTHED_CONNS.lock().unwrap();
+        let mut resumable = RESUMABLE_GRANTS.lock().unwrap();
+        if kind != AuthConnType::Remote {
+            return live_remote_session_auth(
+                &conns,
+                &resumable,
+                &self.session_key(),
+                &self.lr.bgdesk_session_grant,
+                kind,
+            );
+        }
+        let grant = resume_remote_session(
+            &conns,
+            &mut resumable,
             &self.session_key(),
             &self.lr.bgdesk_session_grant,
-            kind,
-        )
+        )?;
+        // Resume with what the person left this session: a switch turned off stays off.
+        self.keyboard &= grant.keyboard();
+        self.file &= grant.file();
+        let auth = grant.primary_auth;
+        self.session_grant = Some(grant);
+        Some(auth)
     }
 
     fn is_recent_session(&mut self, tfa: bool) -> bool {
@@ -3002,6 +3035,11 @@ impl Connection {
             // Move the CloseReason forward, as this message needs to be received when unauthorized, especially for kcp.
             if let Some(misc::Union::CloseReason(s)) = &misc.union {
                 log::info!("receive close reason: {}", s);
+                // The controller closed the session. A KCP link sends "kcp" whenever its loop
+                // ends, including when the network drops, so that one leaves the session resumable.
+                if s != "kcp" {
+                    self.revoke_session_grant();
+                }
                 self.on_close("Peer close", true).await;
                 raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
                 return false;
@@ -3154,8 +3192,9 @@ impl Connection {
 
             if let Some(session_auth) = self.live_remote_session_auth() {
                 // The person here already let this controller in; opening file transfer, camera,
-                // terminal or a tunnel from that session must not ask them to accept it again.
-                log::info!("connection inherits the live remote session authorization");
+                // terminal or a tunnel from that session, or resuming it after the network
+                // dropped, must not ask them to accept it again.
+                log::info!("connection inherits the remote session authorization");
                 // Audit it as the session's own authentication: nobody clicked for this one.
                 self.set_conn_audit_primary_auth(session_auth);
                 self.trusted_device = None;
@@ -5561,7 +5600,16 @@ impl Connection {
         let mut msg_out = Message::new();
         msg_out.set_misc(misc);
         self.send(msg_out).await;
+        // Closed on purpose here (the connection manager's disconnect, for one): no silent resume.
+        self.revoke_session_grant();
         raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
+    }
+
+    /// BGDesk: stops this session's grant from letting the controller back in without asking.
+    fn revoke_session_grant(&self) {
+        if let Some(grant) = self.session_grant.as_ref() {
+            revoke_session_grant(&mut RESUMABLE_GRANTS.lock().unwrap(), grant);
+        }
     }
 
     async fn handle_read_job_init_result(
@@ -7108,6 +7156,8 @@ struct SessionGrant {
     keyboard: std::sync::atomic::AtomicBool,
     file: std::sync::atomic::AtomicBool,
     primary_auth: ConnAuditPrimaryAuth,
+    // Set when either side closes the session on purpose; the grant then opens nothing.
+    revoked: std::sync::atomic::AtomicBool,
 }
 
 impl SessionGrant {
@@ -7119,7 +7169,24 @@ impl SessionGrant {
             keyboard: keyboard.into(),
             file: file.into(),
             primary_auth,
+            revoked: false.into(),
         }
+    }
+
+    fn keyboard(&self) -> bool {
+        self.keyboard.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn file(&self) -> bool {
+        self.file.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn is_revoked(&self) -> bool {
+        self.revoked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn matches(&self, token: &[u8]) -> bool {
+        !self.is_revoked() && hbb_common::sodiumoxide::utils::memcmp(&self.token, token)
     }
 
     fn update_permission(&self, name: &str, enabled: bool) {
@@ -7140,22 +7207,91 @@ impl SessionGrant {
     }
 }
 
-fn live_remote_session_auth(
+/// The grant of this controller's remote session: held by a live remote connection, or left
+/// behind by one whose link dropped (see `keep_resumable_grant`).
+fn find_session_grant(
     conns: &[AuthedConn],
+    resumable: &HashMap<SessionKey, Arc<SessionGrant>>,
     key: &SessionKey,
     token: &[u8],
-    kind: AuthConnType,
-) -> Option<ConnAuditPrimaryAuth> {
-    if kind == AuthConnType::Remote || token.len() != SessionGrant::TOKEN_BYTES {
+) -> Option<Arc<SessionGrant>> {
+    if token.len() != SessionGrant::TOKEN_BYTES {
         return None;
     }
     conns
         .iter()
         .filter(|c| c.conn_type == AuthConnType::Remote && &c.session_key == key)
         .filter_map(|c| c.session_grant.as_ref())
-        .find(|g| hbb_common::sodiumoxide::utils::memcmp(&g.token, token))
+        .chain(resumable.get(key))
+        .find(|g| g.matches(token))
+        .cloned()
+}
+
+fn live_remote_session_auth(
+    conns: &[AuthedConn],
+    resumable: &HashMap<SessionKey, Arc<SessionGrant>>,
+    key: &SessionKey,
+    token: &[u8],
+    kind: AuthConnType,
+) -> Option<ConnAuditPrimaryAuth> {
+    if kind == AuthConnType::Remote {
+        return None;
+    }
+    find_session_grant(conns, resumable, key, token)
         .filter(|g| g.allows(kind))
         .map(|g| g.primary_auth)
+}
+
+/// A remote session coming back on a new link takes its grant out of the resumable set; the
+/// new connection holds it from now on. A view-only session resumes too, still view-only.
+fn resume_remote_session(
+    conns: &[AuthedConn],
+    resumable: &mut HashMap<SessionKey, Arc<SessionGrant>>,
+    key: &SessionKey,
+    token: &[u8],
+) -> Option<Arc<SessionGrant>> {
+    let grant = find_session_grant(conns, resumable, key, token)?;
+    if resumable.get(key).is_some_and(|g| Arc::ptr_eq(g, &grant)) {
+        resumable.remove(key);
+    }
+    Some(grant)
+}
+
+/// Called as a remote connection goes away. Nobody closed it on purpose (that revokes the
+/// grant first), so its controller may come back with the grant. Nothing to keep when another
+/// live remote connection already resumed it.
+fn keep_resumable_grant(
+    conns: &[AuthedConn],
+    resumable: &mut HashMap<SessionKey, Arc<SessionGrant>>,
+    conn_id: i32,
+) {
+    let Some((key, grant)) = conns
+        .iter()
+        .find(|c| c.conn_id == conn_id && c.conn_type == AuthConnType::Remote)
+        .and_then(|c| Some((&c.session_key, c.session_grant.as_ref()?)))
+    else {
+        return;
+    };
+    let still_live = conns.iter().any(|c| {
+        c.conn_id != conn_id
+            && c
+                .session_grant
+                .as_ref()
+                .is_some_and(|g| Arc::ptr_eq(g, grant))
+    });
+    if grant.is_revoked() || still_live {
+        return;
+    }
+    resumable.retain(|_, g| !g.is_revoked());
+    resumable.insert(key.clone(), grant.clone());
+}
+
+fn revoke_session_grant(
+    resumable: &mut HashMap<SessionKey, Arc<SessionGrant>>,
+    grant: &Arc<SessionGrant>,
+) {
+    grant.revoked.store(true, std::sync::atomic::Ordering::SeqCst);
+    resumable.retain(|_, g| !Arc::ptr_eq(g, grant));
 }
 
 mod raii {
@@ -7354,7 +7490,11 @@ mod raii {
             // Clear per-connection state to avoid stale behavior if conn ids are reused.
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             clear_relative_mouse_active(self.0);
-            AUTHED_CONNS.lock().unwrap().retain(|c| c.conn_id != self.0);
+            {
+                let mut conns = AUTHED_CONNS.lock().unwrap();
+                keep_resumable_grant(&conns, &mut RESUMABLE_GRANTS.lock().unwrap(), self.0);
+                conns.retain(|c| c.conn_id != self.0);
+            }
             let remote_count = AUTHED_CONNS
                 .lock()
                 .unwrap()
@@ -7525,9 +7665,10 @@ mod test {
             printer: false,
             session_grant,
         };
+        let none = HashMap::new();
         let live = [conn(Remote, key("123", 42), Some(grant.clone()))];
         let auth = |key: &SessionKey, token: &[u8], kind| {
-            live_remote_session_auth(&live, key, token, kind)
+            live_remote_session_auth(&live, &none, key, token, kind)
         };
         for kind in [FileTransfer, ViewCamera, Terminal, PortForward] {
             // Audited as the session's own authentication.
@@ -7547,13 +7688,13 @@ mod test {
         for conn_type in [FileTransfer, ViewCamera, Terminal, PortForward] {
             let other = [conn(conn_type, key("123", 42), Some(grant.clone()))];
             assert_eq!(
-                live_remote_session_auth(&other, &key("123", 42), &token, Terminal),
+                live_remote_session_auth(&other, &none, &key("123", 42), &token, Terminal),
                 None
             );
         }
         let ungranted = [conn(Remote, key("123", 42), None)];
         assert_eq!(
-            live_remote_session_auth(&ungranted, &key("123", 42), &token, Terminal),
+            live_remote_session_auth(&ungranted, &none, &key("123", 42), &token, Terminal),
             None
         );
         // Switching file access off for the session stops file transfer only; a view-only
@@ -7570,9 +7711,75 @@ mod test {
         assert!(auth(&key("123", 42), &token, FileTransfer).is_some());
         // Once the remote session ends, its grant opens nothing.
         assert_eq!(
-            live_remote_session_auth(&[], &key("123", 42), &token, FileTransfer),
+            live_remote_session_auth(&[], &none, &key("123", 42), &token, FileTransfer),
             None
         );
+    }
+
+    #[test]
+    fn a_dropped_remote_session_resumes_until_either_side_closes_it() {
+        use AuthConnType::*;
+        let key = |session_id| SessionKey {
+            peer_id: "123".to_owned(),
+            name: "Support".to_owned(),
+            session_id,
+        };
+        let grant = Arc::new(SessionGrant::new(true, true, ConnAuditPrimaryAuth::Click));
+        let token = grant.token.clone();
+        let conn = |conn_id, conn_type, session_grant| AuthedConn {
+            conn_id,
+            conn_type,
+            session_key: key(42),
+            sender: mpsc::unbounded_channel().0,
+            printer: false,
+            session_grant,
+        };
+        let mut resumable = HashMap::new();
+
+        // The link drops: nobody closed the session, so its grant stays with the host.
+        let live = [conn(1, Remote, Some(grant.clone()))];
+        keep_resumable_grant(&live, &mut resumable, 1);
+        assert!(Arc::ptr_eq(&resumable[&key(42)], &grant));
+        // Only the same controller session with the same grant comes back.
+        assert!(resume_remote_session(&[], &mut resumable, &key(43), &token).is_none());
+        assert!(resume_remote_session(&[], &mut resumable, &key(42), &[0; 32]).is_none());
+        assert!(resume_remote_session(&[], &mut resumable, &key(42), &[]).is_none());
+        // Secondary connections of that session still open while it is away.
+        assert_eq!(
+            live_remote_session_auth(&[], &resumable, &key(42), &token, Terminal),
+            Some(ConnAuditPrimaryAuth::Click)
+        );
+        let resumed = resume_remote_session(&[], &mut resumable, &key(42), &token)
+            .expect("resumes without asking");
+        assert!(Arc::ptr_eq(&resumed, &grant));
+        assert!(resumable.is_empty());
+
+        // The old connection noticing its timeout after the resume keeps nothing behind.
+        let both = [
+            conn(1, Remote, Some(grant.clone())),
+            conn(2, Remote, Some(grant.clone())),
+        ];
+        keep_resumable_grant(&both, &mut resumable, 1);
+        assert!(resumable.is_empty());
+        // A remote connection that the resumed one replaced on the host is also resumable.
+        assert!(resume_remote_session(&both, &mut resumable, &key(42), &token).is_some());
+        // Only remote sessions leave a grant behind.
+        keep_resumable_grant(&[conn(3, FileTransfer, Some(grant.clone()))], &mut resumable, 3);
+        assert!(resumable.is_empty());
+
+        // Closed on purpose by either side: the grant opens nothing, live or left behind.
+        keep_resumable_grant(&[conn(2, Remote, Some(grant.clone()))], &mut resumable, 2);
+        assert_eq!(resumable.len(), 1);
+        revoke_session_grant(&mut resumable, &grant);
+        assert!(resumable.is_empty());
+        let live = [conn(2, Remote, Some(grant.clone()))];
+        assert!(resume_remote_session(&live, &mut resumable, &key(42), &token).is_none());
+        assert_eq!(
+            live_remote_session_auth(&live, &resumable, &key(42), &token, Terminal),
+            None
+        );
+        keep_resumable_grant(&live, &mut resumable, 2);
+        assert!(resumable.is_empty());
     }
 
     #[test]

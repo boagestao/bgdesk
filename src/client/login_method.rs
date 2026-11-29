@@ -80,11 +80,14 @@ mod tests {
         // The grant arrives in the login response of the accepted session.
         accepted.session_grant = vec![9; 32];
         let token = accepted.get_conn_token().expect("token without a password");
-        assert!(accepted
-            .create_login_msg(String::new(), String::new(), Vec::new())
-            .login_request()
-            .bgdesk_session_grant
-            .is_empty());
+        // Reconnecting the remote session itself hands the grant back to resume it.
+        assert_eq!(
+            &accepted
+                .create_login_msg(String::new(), String::new(), Vec::new())
+                .login_request()
+                .bgdesk_session_grant[..],
+            &[9; 32]
+        );
 
         let mut transfer = new_handler(ConnType::FILE_TRANSFER, Some(token.clone()));
         assert_eq!(transfer.session_id, accepted.session_id);

@@ -55,6 +55,36 @@ sessão de origem e a conexão aparece no gerenciador. O terminal de administrad
 ainda pede credenciais do sistema. Acesso direto por IP sem criptografia não gera
 segredo. Encerrada a sessão remota, o segredo deixa de valer.
 O host precisa estar nesta revisão; hosts anteriores pedem o aceite como antes.
+
+### Reconexão após queda de rede
+
+O mesmo segredo traz de volta a própria sessão remota quando a conexão cai por rede.
+Nesse caso, nenhum dos lados encerrou a sessão.
+- **Host** (`src/server/connection.rs`): ao sair uma conexão remota com segredo não
+  revogado, guarda o segredo em `RESUMABLE_GRANTS` (memória do processo, sem prazo).
+  Um login remoto criptografado com o mesmo controlador, ID de sessão e segredo
+  entra sem novo aceite (`resume_remote_session`). Ele reutiliza o mesmo segredo e
+  conserva teclado/arquivos desligados no gerenciador. Arquivos, câmera, terminal
+  e túnel daquela sessão também aceitam o segredo guardado.
+- **Revogação imediata** (`revoke_session_grant`): fechamento explícito pelo técnico
+  (`CloseReason` diferente de `"kcp"`; o KCP envia `"kcp"` também em queda de rede),
+  qualquer `send_close_reason_no_retry` (Desconectar no gerenciador, entre outros),
+  janela do gerenciador fechada e erro do gerenciador. Reiniciar o host perde o segredo.
+  Em todos esses casos, a reconexão pede o aceite de novo.
+- **Cliente**: o login da sessão remota reenvia o segredo recebido no login anterior.
+  Uma resposta sem segredo (aceite pendente) o apaga; fechar a aba descarta a sessão
+  e o segredo. Com a rede caída, o host não é avisado do cancelamento, mas sua cópia
+  não serve a mais ninguém.
+- **Flutter** (`connectionErrorAction` em `model.dart`): erro de rede é `hasRetry`
+  do `check_if_retry` ou `connection_failed_check_internet`. Para uma sessão já
+  estabelecida (`pi.isSet`), também conta `Remote desktop is offline`.
+  - Sessão estabelecida: reconecta sozinha por `kSilentReconnectWindowSecs` (10 s),
+    mostrando apenas "Conectando..." com Cancelar.
+  - Depois dessa janela, ou antes de a sessão ser estabelecida: diálogo
+    **Reconectar / Cancelar**, sem OK nem contagem automática. Reconectar tenta de
+    novo quantas vezes o usuário pedir; Cancelar faz o que o OK fazia (nota de
+    auditoria e volta à aba de origem).
+  - A janela de 10 s recomeça só após um novo login (`handlePeerInfo`).
 Uma aba de sessão registra a aba selecionada quando a conexão foi iniciada.
 Se ela fechar sem nunca ter conectado (falha da nova conexão confirmada com OK,
 cancelamento ou X durante a conexão), a seleção volta para essa aba de origem,
@@ -62,6 +92,12 @@ normalmente Início, e não para a última aba aberta. Se a origem não existir
 mais, seleciona Início. Sessões que já conectaram mantêm a regra anterior
 (aba vizinha), e uma falha em segundo plano não muda a seleção. "Conectou" é
 `ffiModel.pi.isSet` da FFI da aba.
+O botão **Cancelar** ("Conectando..." de qualquer tipo de sessão, reconexão
+automática e diálogo Reconectar/Cancelar) usa `closeConnection(selectHomeFirst: true)`.
+Se a aba da sessão estiver selecionada, seleciona Início, espera a troca de
+página (`kCloseAfterHomeDelay`) e só então fecha a aba em segundo plano. Assim
+não aparece a aba vizinha no meio, mesmo em sessões já conectadas. Uma aba em
+segundo plano fecha direto. O X da aba e o OK dos demais erros seguem a regra acima.
 O botão `+` do suporte seleciona Início, limpa o ID de destino e foca o campo
 para uma nova conexão. Ele também libera a captura da aba anterior. Uma resposta
 atrasada que carrega o último ID não pode preencher novamente o campo limpo.
@@ -218,7 +254,7 @@ duas revisões; não publicar um pacote falso só para testar.
 
 ## Publicação e reaproveitamento
 
-Tags usam `v<versão>` (atual: `v1.5.3-2`). O feed `updates/<edição>/latest.json` contém a versão
+Tags usam `v<versão>` (atual: `v1.5.3-3`). O feed `updates/<edição>/latest.json` contém a versão
 canônica, a lista de arquivos e a assinatura Ed25519. O aplicativo verifica o
 próprio feed e seleciona seu pacote sem buscar metadados em pastas de versão.
 Não criar novas pastas por atualização. Pacotes permanecem uma única vez na raiz

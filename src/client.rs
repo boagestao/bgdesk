@@ -3897,9 +3897,10 @@ impl LoginConfigHandler {
         if self.skips_saved_password() {
             lr.password.clear();
         }
-        if self.conn_type != ConnType::DEFAULT_CONN {
-            lr.bgdesk_session_grant = self.session_grant.clone().into();
-        }
+        // Secondary connections prove the live session with it; the remote session itself
+        // holds one only after an earlier login of this session and sends it back to resume
+        // without a new approval when its link dropped (see `live_remote_session_auth`).
+        lr.bgdesk_session_grant = self.session_grant.clone().into();
         match self.conn_type {
             ConnType::FILE_TRANSFER => lr.set_file_transfer(FileTransfer {
                 dir: self.get_remote_dir(),
