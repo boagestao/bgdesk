@@ -33,6 +33,10 @@ encerrar. A barra de abas não inclui um botão Sair.
 No Linux e no Windows, uma segunda abertura do aplicativo não cria outra
 instância da janela principal: restaura e foca a que já está em execução,
 inclusive se estiver oculta ou minimizada. O macOS já reabre pelo Dock.
+No Windows, só conta como instância existente uma janela com o título do app
+cujo processo é o mesmo executável: o Explorer do Windows 11 mantém janelas
+ocultas (`Windows.Internal.Shell.TabProxyWindow`) com o título de abas de
+outros apps, como as do navegador, e uma aba "BGDesk" fazia o app sair sem abrir.
 `--cm` continua com identificação própria; `--install` pode aparecer ao lado
 da janela principal.
 A barra flutuante remota tem um botão direto de transferência de arquivos,
@@ -254,7 +258,7 @@ duas revisões; não publicar um pacote falso só para testar.
 
 ## Publicação e reaproveitamento
 
-Tags usam `v<versão>` (atual: `v1.5.3-3`). O feed `updates/<edição>/latest.json` contém a versão
+Tags usam `v<versão>` (atual: `v1.5.3-4`). O feed `updates/<edição>/latest.json` contém a versão
 canônica, a lista de arquivos e a assinatura Ed25519. O aplicativo verifica o
 próprio feed e seleciona seu pacote sem buscar metadados em pastas de versão.
 Não criar novas pastas por atualização. Pacotes permanecem uma única vez na raiz

@@ -2911,16 +2911,39 @@ pub fn focus_existing_main_window() -> bool {
     let app_name = crate::get_app_name();
     let class_name = wide_string(FLUTTER_RUNNER_WIN32_WINDOW_CLASS);
     let window_name = wide_string(&app_name);
-    unsafe {
-        let mut window = FindWindowW(class_name.as_ptr(), window_name.as_ptr());
+    let Some(window) = find_app_window(class_name.as_ptr(), &window_name)
+        .or_else(|| find_app_window(std::ptr::null(), &window_name))
+    else {
+        return false;
+    };
+    bring_window_to_foreground(window);
+    true
+}
+
+/// Find a top-level window with this title that belongs to this executable.
+///
+/// Other programs can own a window with the app's title: Windows 11 Explorer
+/// keeps hidden, cloaked `Windows.Internal.Shell.TabProxyWindow`s titled after
+/// app tabs, such as a browser tab, and one named "BGDesk" made every launch
+/// exit at once.
+fn find_app_window(class_name: *const u16, window_name: &[u16]) -> Option<HWND> {
+    let exe = std::env::current_exe().ok()?;
+    let exe_name = exe.file_name()?;
+    let mut window = null_mut();
+    loop {
+        window = unsafe { FindWindowExW(null_mut(), window, class_name, window_name.as_ptr()) };
         if window.is_null() {
-            window = FindWindowW(std::ptr::null(), window_name.as_ptr());
+            return None;
         }
-        if window.is_null() {
-            return false;
+        let mut pid: DWORD = 0;
+        unsafe { GetWindowThreadProcessId(window, &mut pid) };
+        let is_app = get_process_executable_path(pid).is_ok_and(|path| {
+            path.file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(exe_name))
+        });
+        if is_app {
+            return Some(window);
         }
-        bring_window_to_foreground(window);
-        true
     }
 }
 

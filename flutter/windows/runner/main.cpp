@@ -5,7 +5,9 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cwchar>
 #include <iostream>
+#include <string>
 
 #include "flutter_window.h"
 #include "utils.h"
@@ -19,6 +21,42 @@ typedef int (*FUNC_RUSTDESK_IS_DISABLE_INSTALLATION)();
 const std::vector<std::string> parameters_white_list = {"--install", "--cm"};
 
 const wchar_t* getWindowClassName();
+
+static std::wstring GetProcessExecutableName(DWORD pid) {
+  HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) {
+    return L"";
+  }
+  std::wstring path(32 * 1024, L'\0');
+  DWORD size = static_cast<DWORD>(path.size());
+  const BOOL ok = ::QueryFullProcessImageNameW(process, 0, path.data(), &size);
+  ::CloseHandle(process);
+  if (!ok) {
+    return L"";
+  }
+  path.resize(size);
+  const size_t separator = path.find_last_of(L"\\/");
+  return separator == std::wstring::npos ? path : path.substr(separator + 1);
+}
+
+// Other programs can own a window with the app's title: Windows 11 Explorer
+// keeps hidden, cloaked TabProxyWindows titled after app tabs, such as a
+// browser tab. Only a window of this executable is an existing instance.
+static HWND FindAppWindow(const wchar_t* class_name, const wchar_t* title) {
+  const std::wstring exe_name = GetProcessExecutableName(::GetCurrentProcessId());
+  if (exe_name.empty()) {
+    return NULL;
+  }
+  HWND hwnd = NULL;
+  while ((hwnd = ::FindWindowExW(NULL, hwnd, class_name, title)) != NULL) {
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(hwnd, &pid);
+    if (_wcsicmp(GetProcessExecutableName(pid).c_str(), exe_name.c_str()) == 0) {
+      return hwnd;
+    }
+  }
+  return NULL;
+}
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command)
@@ -93,9 +131,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   // Uri links dispatch
-  HWND hwnd = ::FindWindowW(getWindowClassName(), app_name.c_str());
+  HWND hwnd = FindAppWindow(getWindowClassName(), app_name.c_str());
   if (hwnd == NULL) {
-    hwnd = ::FindWindowW(nullptr, app_name.c_str());
+    hwnd = FindAppWindow(nullptr, app_name.c_str());
   }
   if (hwnd != NULL) {
     // Allow multiple flutter instances when being executed by parameters
