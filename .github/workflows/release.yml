@@ -287,6 +287,15 @@ jobs:
           target.touch(mode=0o600)
           target.write_bytes(base64.b64decode(os.environ['MACOS_P12_BASE64'], validate=True))
           PY
+      # windows-2022 images from 20261207 no longer ship unzip, which the Flutter
+      # action and scripts/setup-windows-build.sh use to extract downloads.
+      - name: Provide unzip on Windows
+        if: matrix.needs_build && (runner.os == 'Windows')
+        run: |
+          if ! command -v unzip >/dev/null; then
+            bash scripts/ci/retry.sh choco install unzip --yes --no-progress
+          fi
+          command -v unzip
       - name: Install Flutter for Windows
         if: matrix.needs_build && (runner.os == 'Windows' && matrix.arch != 'x86' && matrix.reuse_run == '')
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
