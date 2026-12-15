@@ -16,6 +16,9 @@ Não portar estas mudanças de Flutter para Sciter, nem reativar suporte x86 ao
 atualizar a matriz upstream. Os demais clientes conservam a interface recebida.
 Todos esses tipos usam a janela principal do suporte, inclusive quando iniciados
 pelo menu da sessão ou links. As edições cliente preservam seus fluxos anteriores.
+A janela inicial do cliente tem tamanho fixo e acompanha a altura do painel:
+cartões que chegam depois do primeiro quadro, como o aviso de atualização,
+aumentam a janela, e fechá-los a reduz.
 
 A primeira entrega não permite destacar uma aba remota nem abrir monitores em
 janelas independentes: selecionar um monitor atualiza a mesma sessão.
@@ -258,7 +261,7 @@ duas revisões; não publicar um pacote falso só para testar.
 
 ## Publicação e reaproveitamento
 
-Tags usam `v<versão>` (atual: `v1.5.3-4`). O feed `updates/<edição>/latest.json` contém a versão
+Tags usam `v<versão>` (atual: `v1.5.3-5`). O feed `updates/<edição>/latest.json` contém a versão
 canônica, a lista de arquivos e a assinatura Ed25519. O aplicativo verifica o
 próprio feed e seleciona seu pacote sem buscar metadados em pastas de versão.
 Não criar novas pastas por atualização. Pacotes permanecem uma única vez na raiz

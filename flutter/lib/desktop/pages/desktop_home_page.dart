@@ -144,10 +144,27 @@ class _DesktopHomePageState extends State<DesktopHomePage>
               children: [
                 SingleChildScrollView(
                   controller: _leftPaneScrollController,
-                  child: Column(
-                    key: _childKey,
-                    children: children,
-                  ),
+                  child: isIncomingOnly
+                      ? NotificationListener<SizeChangedLayoutNotification>(
+                          // Cards such as the update banner appear after the
+                          // first frame, so the fixed-size window must grow.
+                          onNotification: (_) {
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) _updateWindowSize();
+                            });
+                            return true;
+                          },
+                          child: SizeChangedLayoutNotifier(
+                            child: Column(
+                              key: _childKey,
+                              children: children,
+                            ),
+                          ),
+                        )
+                      : Column(
+                          key: _childKey,
+                          children: children,
+                        ),
                 ),
                 Expanded(child: Container())
               ],
@@ -881,7 +898,10 @@ class _DesktopHomePageState extends State<DesktopHomePage>
       final size = renderObject.size;
       if (size != imcomingOnlyHomeSize) {
         imcomingOnlyHomeSize = size;
-        windowManager.setSize(getIncomingOnlyHomeSize());
+        // The settings tab keeps its own size; selecting home applies this.
+        if (isInHomePage()) {
+          windowManager.setSize(getIncomingOnlyHomeSize());
+        }
       }
     }
   }
