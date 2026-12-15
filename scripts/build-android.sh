@@ -26,7 +26,10 @@ for abi in arm64-v8a armeabi-v7a x86_64; do
 done
 (
   cd flutter
-  flutter build apk --release --target-platform android-arm64,android-arm,android-x64
+  # Gradle resolves plugins from Maven Central, which answers bursts from CI
+  # runners with 429 Too Many Requests; wait long enough for it to clear.
+  BGDESK_RETRY_DELAY="${BGDESK_RETRY_DELAY:-60}" bash ../scripts/ci/retry.sh \
+    flutter build apk --release --target-platform android-arm64,android-arm,android-x64
 )
 cp flutter/build/app/outputs/flutter-apk/app-release.apk "$out/bgdesk-$edition-universal.apk"
 python3 scripts/ci/verify-android.py "$out/bgdesk-$edition-universal.apk" --edition "$edition"
