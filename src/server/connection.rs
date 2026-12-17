@@ -198,6 +198,9 @@ lazy_static::lazy_static! {
     // BGDesk: grants of remote sessions whose link dropped without either side closing them.
     // Lock after AUTHED_CONNS when both are needed; see SessionGrant.
     static ref RESUMABLE_GRANTS: Mutex<HashMap<SessionKey, Arc<SessionGrant>>> = Default::default();
+    // BGDesk: remote sessions this host closed on purpose (the connection manager's Disconnect,
+    // for one); see `closed_session_reason`.
+    static ref CLOSED_SESSIONS: Mutex<HashMap<SessionKey, ClosedSession>> = Default::default();
     pub static ref CONTROL_PERMISSIONS_ARRAY: Arc::<Mutex<Vec<(i32, ControlPermissions)>>> = Default::default();
     static ref WAKELOCK_SENDER: Arc::<Mutex<std::sync::mpsc::Sender<(usize, usize)>>> = Arc::new(Mutex::new(start_wakelock_thread()));
     static ref WAKELOCK_KEEP_AWAKE_OPTION: Arc::<Mutex<Option<bool>>> = Default::default();
@@ -515,6 +518,11 @@ impl Subscriber for ConnInner {
 const TEST_DELAY_TIMEOUT: Duration = Duration::from_secs(1);
 const SEC30: Duration = Duration::from_secs(30);
 const H1: Duration = Duration::from_secs(3600);
+// BGDesk: how long a close that forbids retrying waits for the controller to read it and hang
+// up. Tearing the link down at once loses the message on KCP (nothing flushed yet) and on TCP
+// when the controller's input is still unread here (the close becomes a reset), and the
+// controller then takes the close for a network drop and reconnects on its own.
+const NO_RETRY_CLOSE_DELIVERY: Duration = Duration::from_secs(1);
 const MILLI1: Duration = Duration::from_millis(1);
 const SEND_TIMEOUT_VIDEO: u64 = 12_000;
 const SEND_TIMEOUT_OTHER: u64 = SEND_TIMEOUT_VIDEO * 10;
@@ -782,6 +790,7 @@ impl Connection {
                             conn.file_transferred = false; //seen
                             conn.send_close_reason_no_retry("").await;
                             conn.on_close("connection manager", true).await;
+                            conn.wait_for_peer_to_hang_up().await;
                             break;
                         }
                         // The connection manager's window went away rather than a person
@@ -1104,6 +1113,7 @@ impl Connection {
                     if conns.contains(&id) {
                         conn.send_close_reason_no_retry("Closed manually by web console").await;
                         conn.on_close("web console", true).await;
+                        conn.wait_for_peer_to_hang_up().await;
                         break;
                     }
                 }
@@ -1138,6 +1148,7 @@ impl Connection {
                                 Some(misc::Union::StopService(_)) => {
                                     conn.send_close_reason_no_retry("").await;
                                     conn.on_close("stop service", false).await;
+                                    conn.wait_for_peer_to_hang_up().await;
                                     break;
                                 }
                                 _ => {},
@@ -1219,10 +1230,19 @@ impl Connection {
                         conn.turn_on_privacy(impl_key).await;
                     }
                     raii::AuthedConnID::check_wake_lock_on_setting_changed();
+                    // BGDesk: the person here disconnected this session through another of its
+                    // connections, one the controller left behind when it resumed on this one.
+                    if let Some(reason) = conn.session_grant.as_ref().and_then(|g| g.host_close_reason()) {
+                        conn.send_close_reason_no_retry(&reason).await;
+                        conn.on_close("session closed on another connection", true).await;
+                        conn.wait_for_peer_to_hang_up().await;
+                        break;
+                    }
                     if let Some((instant, minute)) = conn.auto_disconnect_timer.as_ref() {
                         if instant.elapsed().as_secs() > minute * 60 {
                             conn.send_close_reason_no_retry("Connection failed due to inactivity").await;
                             conn.on_close("auto disconnect", true).await;
+                            conn.wait_for_peer_to_hang_up().await;
                             break;
                         }
                     }
@@ -2753,6 +2773,21 @@ impl Connection {
         false
     }
 
+    /// What this login opens, as `live_remote_session_auth` sees it.
+    fn auth_conn_kind(&self) -> AuthConnType {
+        if self.file_transfer.is_some() {
+            AuthConnType::FileTransfer
+        } else if self.view_camera {
+            AuthConnType::ViewCamera
+        } else if self.terminal {
+            AuthConnType::Terminal
+        } else if matches!(self.lr.union, Some(login_request::Union::PortForward(_))) {
+            AuthConnType::PortForward
+        } else {
+            AuthConnType::Remote
+        }
+    }
+
     /// BGDesk: file transfer, camera, terminal or tunnel opened from inside a remote session that
     /// is still connected and authorized here. The controller proves it holds that session with
     /// the random grant the host sent inside the session's encrypted login response, so neither
@@ -2766,17 +2801,7 @@ impl Connection {
     /// reconnects without the person accepting again. A session closed on purpose by either
     /// side, or a host restart, asks as usual.
     fn live_remote_session_auth(&mut self) -> Option<ConnAuditPrimaryAuth> {
-        let kind = if self.file_transfer.is_some() {
-            AuthConnType::FileTransfer
-        } else if self.view_camera {
-            AuthConnType::ViewCamera
-        } else if self.terminal {
-            AuthConnType::Terminal
-        } else if matches!(self.lr.union, Some(login_request::Union::PortForward(_))) {
-            AuthConnType::PortForward
-        } else {
-            AuthConnType::Remote
-        };
+        let kind = self.auth_conn_kind();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if should_use_terminal_os_login_scope(self.terminal, &self.lr.os_login.username) {
             return None;
@@ -3145,6 +3170,14 @@ impl Connection {
             {
                 self.send_login_error(crate::client::LOGIN_MSG_OFFLINE)
                     .await;
+                return false;
+            }
+
+            // Before any approval or password: the person here ended this session on purpose.
+            if let Some(reason) = self.remote_session_closed_on_purpose() {
+                log::info!("refuse to resume a remote session closed on purpose: {reason}");
+                self.send_close_reason_no_retry(&reason).await;
+                self.wait_for_peer_to_hang_up().await;
                 return false;
             }
 
@@ -5591,18 +5624,59 @@ impl Connection {
 
     // The `reason` should be consistent with `check_if_retry` if not empty
     async fn send_close_reason_no_retry(&mut self, reason: &str) {
-        let mut misc = Misc::new();
-        if reason.is_empty() {
-            misc.set_close_reason("Closed manually by the peer".to_string());
+        let reason = if reason.is_empty() {
+            "Closed manually by the peer"
         } else {
-            misc.set_close_reason(reason.to_string());
+            reason
+        };
+        // Closed on purpose here (the connection manager's disconnect, for one): no silent resume,
+        // and a resume attempt that still comes (the message got lost) is turned away with it.
+        // Done before sending, which can block on a bad link while the controller resumes.
+        if let Some(grant) = self.session_grant.as_ref() {
+            grant.close_by_host(reason);
+            remember_closed_session(
+                &mut CLOSED_SESSIONS.lock().unwrap(),
+                self.session_key(),
+                grant,
+                reason,
+                Instant::now(),
+            );
         }
+        self.revoke_session_grant();
+        let mut misc = Misc::new();
+        misc.set_close_reason(reason.to_string());
         let mut msg_out = Message::new();
         msg_out.set_misc(misc);
         self.send(msg_out).await;
-        // Closed on purpose here (the connection manager's disconnect, for one): no silent resume.
-        self.revoke_session_grant();
         raii::AuthedConnID::check_remove_session(self.inner.id(), self.session_key());
+    }
+
+    /// BGDesk: after a close that forbids retrying (and `on_close`), gives the close reason the
+    /// time to reach the controller, which hangs up once it reads it. Whatever it sent meanwhile
+    /// is read and dropped, so closing here does not reset the link under the message.
+    async fn wait_for_peer_to_hang_up(&mut self) {
+        let drained = time::timeout(NO_RETRY_CLOSE_DELIVERY, async {
+            while let Some(Ok(_)) = self.stream.next().await {}
+        })
+        .await;
+        if drained.is_err() {
+            log::debug!("#{} peer still connected after the close reason", self.inner.id());
+        }
+    }
+
+    /// BGDesk: a remote session this host closed on purpose coming back with its grant, which
+    /// means the controller never saw the close (the link dropped under it) and is resuming on
+    /// its own. Returns the close reason to answer it with instead of asking again.
+    fn remote_session_closed_on_purpose(&self) -> Option<String> {
+        if self.auth_conn_kind() != AuthConnType::Remote || !self.stream.is_secured() {
+            return None;
+        }
+        closed_session_reason(
+            &mut CLOSED_SESSIONS.lock().unwrap(),
+            &self.session_key(),
+            &self.lr.bgdesk_session_grant,
+            Instant::now(),
+        )
     }
 
     /// BGDesk: stops this session's grant from letting the controller back in without asking.
@@ -6131,6 +6205,7 @@ impl Connection {
             self.send_close_reason_no_retry("Connection not allowed")
                 .await;
             self.on_close("Session scope violation", true).await;
+            self.wait_for_peer_to_hang_up().await;
             return false;
         }
         true
@@ -7158,6 +7233,9 @@ struct SessionGrant {
     primary_auth: ConnAuditPrimaryAuth,
     // Set when either side closes the session on purpose; the grant then opens nothing.
     revoked: std::sync::atomic::AtomicBool,
+    // Why this host closed the session on purpose, if it did: every connection still holding the
+    // grant ends with it.
+    host_close_reason: Mutex<Option<String>>,
 }
 
 impl SessionGrant {
@@ -7170,7 +7248,19 @@ impl SessionGrant {
             file: file.into(),
             primary_auth,
             revoked: false.into(),
+            host_close_reason: Default::default(),
         }
+    }
+
+    fn close_by_host(&self, reason: &str) {
+        self.host_close_reason
+            .lock()
+            .unwrap()
+            .get_or_insert_with(|| reason.to_owned());
+    }
+
+    fn host_close_reason(&self) -> Option<String> {
+        self.host_close_reason.lock().unwrap().clone()
     }
 
     fn keyboard(&self) -> bool {
@@ -7292,6 +7382,58 @@ fn revoke_session_grant(
 ) {
     grant.revoked.store(true, std::sync::atomic::Ordering::SeqCst);
     resumable.retain(|_, g| !Arc::ptr_eq(g, grant));
+}
+
+/// BGDesk: how long a remote session closed on purpose here keeps turning away its own resume.
+/// The controller only resumes on its own for seconds; past this, a Reconnect from the same
+/// session tab asks the person again, like any new connection.
+const CLOSED_SESSION_MEMORY: Duration = Duration::from_secs(60 * 60);
+
+/// BGDesk: the grant of a remote session this host closed on purpose, and why.
+struct ClosedSession {
+    token: Vec<u8>,
+    reason: String,
+    closed_at: Instant,
+}
+
+fn forget_old_closed_sessions(closed: &mut HashMap<SessionKey, ClosedSession>, now: Instant) {
+    closed.retain(|_, c| now.saturating_duration_since(c.closed_at) < CLOSED_SESSION_MEMORY);
+}
+
+fn remember_closed_session(
+    closed: &mut HashMap<SessionKey, ClosedSession>,
+    key: SessionKey,
+    grant: &SessionGrant,
+    reason: &str,
+    now: Instant,
+) {
+    forget_old_closed_sessions(closed, now);
+    closed.insert(
+        key,
+        ClosedSession {
+            token: grant.token.clone(),
+            reason: reason.to_owned(),
+            closed_at: now,
+        },
+    );
+}
+
+/// The reason this host gave when it closed the remote session that [token] belongs to, if it
+/// did so on purpose and recently.
+fn closed_session_reason(
+    closed: &mut HashMap<SessionKey, ClosedSession>,
+    key: &SessionKey,
+    token: &[u8],
+    now: Instant,
+) -> Option<String> {
+    forget_old_closed_sessions(closed, now);
+    if token.len() != SessionGrant::TOKEN_BYTES {
+        return None;
+    }
+    closed
+        .get(key)
+        .filter(|c| hbb_common::sodiumoxide::utils::memcmp(&c.token, token))
+        .map(|c| c.reason.clone())
 }
 
 mod raii {
@@ -7780,6 +7922,43 @@ mod test {
         );
         keep_resumable_grant(&live, &mut resumable, 2);
         assert!(resumable.is_empty());
+    }
+
+    #[test]
+    fn a_session_closed_on_purpose_here_turns_its_resume_away() {
+        let key = |session_id| SessionKey {
+            peer_id: "123".to_owned(),
+            name: "Support".to_owned(),
+            session_id,
+        };
+        let grant = SessionGrant::new(true, true, ConnAuditPrimaryAuth::Click);
+        let token = grant.token.clone();
+        let start = Instant::now();
+        let mut closed = HashMap::new();
+
+        assert_eq!(closed_session_reason(&mut closed, &key(42), &token, start), None);
+        remember_closed_session(
+            &mut closed,
+            key(42),
+            &grant,
+            "Closed manually by the peer",
+            start,
+        );
+        // The same controller session with the same grant hears the close again.
+        assert_eq!(
+            closed_session_reason(&mut closed, &key(42), &token, start).as_deref(),
+            Some("Closed manually by the peer")
+        );
+        // Another session, another grant, or none asks as usual.
+        assert_eq!(closed_session_reason(&mut closed, &key(43), &token, start), None);
+        assert_eq!(closed_session_reason(&mut closed, &key(42), &[0; 32], start), None);
+        assert_eq!(closed_session_reason(&mut closed, &key(42), &[], start), None);
+        // Still turned away until it is forgotten; then a Reconnect asks again.
+        let later = start + CLOSED_SESSION_MEMORY - Duration::from_secs(1);
+        assert!(closed_session_reason(&mut closed, &key(42), &token, later).is_some());
+        let much_later = start + CLOSED_SESSION_MEMORY;
+        assert_eq!(closed_session_reason(&mut closed, &key(42), &token, much_later), None);
+        assert!(closed.is_empty());
     }
 
     #[test]

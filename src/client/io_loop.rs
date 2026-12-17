@@ -2359,6 +2359,9 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     Some(misc::Union::CloseReason(c)) => {
                         self.sent_close_reason = true; // The controlled end will close, no need to send close reason
+                        // BGDesk: the host ended this session on purpose, so its grant resumes
+                        // nothing; a later reconnect asks the person there like a new one.
+                        self.handler.lc.write().unwrap().session_grant.clear();
                         self.handler.msgbox("error", "Connection Error", &c, "");
                         return false;
                     }
