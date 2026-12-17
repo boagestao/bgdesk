@@ -32,6 +32,11 @@ Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
 - Android: `MainApplication.kt` e `android:name=".MainApplication"` foram restaurados.
   A nova transferência por pastas SAF e o verificador TLS da plataforma dependem
   do contexto da aplicação.
+- Windows: o runner desliga o Impeller somente na edição cliente (`UseSkiaRenderer` em `flutter/windows/runner/main.cpp`).
+  O Flutter 3.47 passou a usá-lo por padrão no Windows; ele não tem alternativa por software
+  e computadores antigos ficavam com a janela branca. O suporte roda em máquinas modernas
+  e mantém o padrão do Flutter, por decisão do usuário. Ao trocar de Flutter, confirme que
+  `DartProject::set_impeller_switch` ainda existe: sem ele a função não faz nada.
 - Windows: o runner Flutter trata `--service-control` antes de carregar `libbgdesk.dll`.
 - macOS: entitlements com câmera (View Camera) somados à desabilitação de validação de bibliotecas.
 - Traduções: chaves e textos `RustDesk` são renomeados para `BGDesk`, inclusive
@@ -90,7 +95,7 @@ conflitos mantendo as personalizações acima e atualize o manifesto.
 `scripts/update-rustdesk.sh` é um auxiliar de cópia e relatório; seus avisos de
 merge manual devem ser resolvidos antes de finalizar uma atualização.
 O script de branding preserva versões. A base upstream é 1.5.3, enquanto a
-revisão do aplicativo é 1.5.3-6 (Flutter 1.5.3-6+77); não redefinir a revisão
+revisão do aplicativo é 1.5.3-7 (Flutter 1.5.3-7+78); não redefinir a revisão
 nem os locks ao reaplicar branding. A primeira migração é manual.
 
 ## Atualizador assinado

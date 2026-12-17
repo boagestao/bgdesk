@@ -4378,6 +4378,11 @@ Widget workaroundWindowBorder(BuildContext context, Widget child) {
 
 void updateTextAndPreserveSelection(
     TextEditingController controller, String text) {
+  // This runs on every rebuild. Writing the same text back would drop the
+  // caret, and a focused desktop field then selects all its text, so the next
+  // typed character would replace it.
+  if (controller.text == text) return;
+
   // Only care about select all for now.
   final isSelected = controller.selection.isValid &&
       controller.selection.end > controller.selection.start;
