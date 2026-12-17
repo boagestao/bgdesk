@@ -17,6 +17,7 @@ typedef char** (*FUNC_RUSTDESK_CORE_MAIN)(int*);
 typedef void (*FUNC_RUSTDESK_FREE_ARGS)( char**, int);
 typedef int (*FUNC_RUSTDESK_GET_APP_NAME)(wchar_t*, int);
 typedef int (*FUNC_RUSTDESK_IS_DISABLE_INSTALLATION)();
+typedef int (*FUNC_RUSTDESK_IS_INCOMING_ONLY)();
 /// Note: `--server`, `--service` are already handled in [core_main.rs].
 const std::vector<std::string> parameters_white_list = {"--install", "--cm"};
 
@@ -57,6 +58,20 @@ static HWND FindAppWindow(const wchar_t* class_name, const wchar_t* title) {
   }
   return NULL;
 }
+
+// Flutter 3.47 made Impeller the default renderer on Windows. It needs a GPU
+// and driver that can run it and has no software fallback, so old computers got
+// a blank white window. Skia works on them and falls back to software.
+template <typename Project>
+static auto UseSkiaRenderer(Project& project, int)
+    -> decltype(project.set_impeller_switch(project.impeller_switch())) {
+  using ImpellerSwitch = decltype(project.impeller_switch());
+  project.set_impeller_switch(ImpellerSwitch::Disabled);
+}
+
+// Older Flutter versions have no such switch and already use Skia.
+template <typename Project>
+static void UseSkiaRenderer(Project&, long) {}
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command)
@@ -180,6 +195,13 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
   flutter::DartProject project(L"data");
+  // The cliente edition runs on unknown, possibly very old computers. The suporte
+  // edition keeps Flutter's default renderer.
+  FUNC_RUSTDESK_IS_INCOMING_ONLY rustdesk_is_incoming_only =
+      (FUNC_RUSTDESK_IS_INCOMING_ONLY)GetProcAddress(hInstance, "rustdesk_is_incoming_only");
+  if (!rustdesk_is_incoming_only || rustdesk_is_incoming_only() != 0) {
+    UseSkiaRenderer(project, 0);
+  }
   // connection manager hide icon from taskbar
   bool is_cm_page = false;
   auto cmParam = std::string("--cm");
