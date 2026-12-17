@@ -77,7 +77,26 @@ Nesse caso, nenhum dos lados encerrou a sessão.
   (`CloseReason` diferente de `"kcp"`; o KCP envia `"kcp"` também em queda de rede),
   qualquer `send_close_reason_no_retry` (Desconectar no gerenciador, entre outros),
   janela do gerenciador fechada e erro do gerenciador. Reiniciar o host perde o segredo.
-  Em todos esses casos, a reconexão pede o aceite de novo.
+  Em todos esses casos, uma reconexão deliberada pede o aceite de novo; a retomada
+  automática de uma sessão que o host encerrou é recusada (item abaixo).
+- **Encerramento sem retry pelo host** (`send_close_reason_no_retry`: Desconectar no
+  gerenciador, console web, inatividade, violação de escopo, parada do serviço):
+  - Antes de enviar o motivo, o host revoga o segredo e registra o encerramento, pois o
+    envio pode travar num link ruim enquanto o técnico já retoma.
+  - Depois do `on_close`, o host lê e descarta o que chegar até o técnico desligar, por
+    até `NO_RETRY_CLOSE_DELIVERY` (1 s). Fechar na hora perdia a mensagem no KCP (ainda
+    não enviada) e no TCP com entrada não lida (vira reset); o técnico via queda de rede
+    e reconectava sozinho.
+  - Se a mensagem se perder mesmo assim, `CLOSED_SESSIONS` guarda por
+    `CLOSED_SESSION_MEMORY` (1 h) o segredo e o motivo. Um login remoto com o mesmo
+    controlador, ID de sessão e segredo recebe o mesmo motivo antes de qualquer aceite ou
+    senha (`remote_session_closed_on_purpose`).
+  - Outra conexão remota que ainda tenha o mesmo segredo (o técnico retomou enquanto a
+    antiga não tinha expirado) encerra com o mesmo motivo no timer de 1 s.
+  - O técnico apaga o segredo ao receber qualquer motivo de encerramento do host. Assim,
+    um Reconectar depois de ver a mensagem pede o aceite como uma conexão nova.
+  - Sessões novas, outros tipos de conexão e o fechamento da janela do gerenciador no
+    Linux seguem como antes.
 - **Cliente**: o login da sessão remota reenvia o segredo recebido no login anterior.
   Uma resposta sem segredo (aceite pendente) o apaga; fechar a aba descarta a sessão
   e o segredo. Com a rede caída, o host não é avisado do cancelamento, mas sua cópia
@@ -261,7 +280,7 @@ duas revisões; não publicar um pacote falso só para testar.
 
 ## Publicação e reaproveitamento
 
-Tags usam `v<versão>` (atual: `v1.5.3-5`). O feed `updates/<edição>/latest.json` contém a versão
+Tags usam `v<versão>` (atual: `v1.5.3-6`). O feed `updates/<edição>/latest.json` contém a versão
 canônica, a lista de arquivos e a assinatura Ed25519. O aplicativo verifica o
 próprio feed e seleciona seu pacote sem buscar metadados em pastas de versão.
 Não criar novas pastas por atualização. Pacotes permanecem uma única vez na raiz
