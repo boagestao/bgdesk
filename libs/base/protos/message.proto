@@ -876,6 +876,8 @@ message Misc {
     // is rebuilt, and held again, the next time it is shown, before any connection names it
     // by id again, so the shape just selected is always there to give.
     uint64 request_cursor_data = 39;
+    // BGDesk: small JPEG of the host wallpaper, shown on the controller's peer card.
+    bytes bgdesk_wallpaper_thumbnail = 1000;
   }
 }
 

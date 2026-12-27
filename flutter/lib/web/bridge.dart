@@ -1291,6 +1291,8 @@ class RustdeskImpl {
         () => js.context.callMethod('setByName', ['remove_peer', id]));
   }
 
+  String mainGetPeerThumbnail({required String id, dynamic hint}) => '';
+
   bool mainHasHwcodec({dynamic hint}) {
     throw UnimplementedError("mainHasHwcodec");
   }

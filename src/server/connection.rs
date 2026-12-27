@@ -14,6 +14,8 @@ use crate::clipboard_file::*;
 use crate::keyboard::client::map_key_to_control_key;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::platform::WallPaperRemover;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use crate::wallpaper_thumbnail::Wallpaper;
 #[cfg(windows)]
 use crate::portable_service::client as portable_client;
 use crate::{
@@ -516,6 +518,8 @@ impl Subscriber for ConnInner {
 }
 
 const TEST_DELAY_TIMEOUT: Duration = Duration::from_secs(1);
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const WALLPAPER_THUMBNAIL_DELAY: Duration = Duration::from_secs(15);
 const SEC30: Duration = Duration::from_secs(30);
 const H1: Duration = Duration::from_secs(3600);
 // BGDesk: how long a close that forbids retrying waits for the controller to read it and hang
@@ -2438,6 +2442,9 @@ impl Connection {
             // multi connections set once
             let mut wallpaper = WALLPAPER_REMOVER.lock().unwrap();
             if wallpaper.is_none() {
+                // The remover clears the setting, so read it first.
+                let current = Wallpaper::load();
+                self.send_wallpaper_thumbnail(move || current);
                 match crate::platform::WallPaperRemover::new() {
                     Ok(remover) => {
                         *wallpaper = Some(remover);
@@ -2447,7 +2454,35 @@ impl Connection {
                     }
                 }
             }
+            return;
         }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        self.send_wallpaper_thumbnail(Wallpaper::load);
+    }
+
+    // Nobody waits for the thumbnail, so it stays out of the way of the session startup.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    fn send_wallpaper_thumbnail(
+        &self,
+        load: impl FnOnce() -> ResultType<Wallpaper> + Send + 'static,
+    ) {
+        let mut inner = self.inner.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(WALLPAPER_THUMBNAIL_DELAY);
+            if inner.tx.as_ref().map_or(true, |tx| tx.is_closed()) {
+                return;
+            }
+            match load().and_then(|w| w.into_thumbnail()) {
+                Ok(jpeg) => {
+                    let mut misc = Misc::new();
+                    misc.set_bgdesk_wallpaper_thumbnail(jpeg.into());
+                    let mut msg = Message::new();
+                    msg.set_misc(misc);
+                    inner.send(Arc::new(msg));
+                }
+                Err(e) => log::info!("No wallpaper thumbnail: {}", e),
+            }
+        });
     }
 
     fn peer_keyboard_enabled(&self) -> bool {

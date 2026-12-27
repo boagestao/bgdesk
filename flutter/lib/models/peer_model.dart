@@ -183,6 +183,7 @@ class Peers extends ChangeNotifier {
   final GetInitPeers? getInitPeers;
   UpdateEvent event = UpdateEvent.load;
   static const _cbQueryOnlines = 'callback_query_onlines';
+  static const _cbPeerThumbnail = 'peer_thumbnail';
 
   Peers(
       {required this.name,
@@ -192,6 +193,12 @@ class Peers extends ChangeNotifier {
     platformFFI.registerEventHandler(_cbQueryOnlines, name, (evt) async {
       _updateOnlineState(evt);
     });
+    platformFFI.registerEventHandler(_cbPeerThumbnail, name, (evt) async {
+      if (peers.any((peer) => peer.id == evt['id'])) {
+        event = UpdateEvent.online;
+        notifyListeners();
+      }
+    });
     platformFFI.registerEventHandler(loadEvent, name, (evt) async {
       _updatePeers(evt);
     });
@@ -200,6 +207,7 @@ class Peers extends ChangeNotifier {
   @override
   void dispose() {
     platformFFI.unregisterEventHandler(_cbQueryOnlines, name);
+    platformFFI.unregisterEventHandler(_cbPeerThumbnail, name);
     platformFFI.unregisterEventHandler(loadEvent, name);
     super.dispose();
   }

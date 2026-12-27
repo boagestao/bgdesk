@@ -242,6 +242,22 @@ impl<T: InvokeUiSession> Session<T> {
             .eq(&ConnType::FILE_TRANSFER)
     }
 
+    /// BGDesk: keeps the peer's wallpaper for its card and refreshes the lists showing it.
+    pub fn save_wallpaper_thumbnail(&self, jpeg: &[u8]) {
+        let id = self.get_id();
+        match crate::wallpaper_thumbnail::save(&id, jpeg) {
+            Ok(true) => {
+                #[cfg(feature = "flutter")]
+                crate::flutter::push_global_event(
+                    crate::flutter::APP_TYPE_MAIN,
+                    serde_json::json!({"name": "peer_thumbnail", "id": id}).to_string(),
+                );
+            }
+            Ok(false) => {}
+            Err(e) => log::warn!("Failed to save the wallpaper thumbnail: {}", e),
+        }
+    }
+
     pub fn is_default(&self) -> bool {
         self.lc
             .read()

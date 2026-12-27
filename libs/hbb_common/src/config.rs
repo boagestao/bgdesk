@@ -1908,6 +1908,29 @@ impl PeerConfig {
     pub fn remove(id: &str) {
         let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
         fs::remove_file(Self::path(id)).ok();
+        fs::remove_file(Self::thumbnail_path(id)).ok();
+    }
+
+    /// BGDesk: wallpaper of the peer, kept next to its `.toml`.
+    pub fn thumbnail_path(id: &str) -> PathBuf {
+        Self::path(id).with_extension("jpg")
+    }
+
+    /// Returns whether the stored thumbnail changed.
+    pub fn store_thumbnail(id: &str, jpeg: &[u8]) -> crate::ResultType<bool> {
+        let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
+        let path = Self::thumbnail_path(id);
+        if fs::read(&path).map_or(false, |stored| stored == jpeg) {
+            return Ok(false);
+        }
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        // The peer card may be reading the previous image.
+        let temp = path.with_extension("jpg.tmp");
+        fs::write(&temp, jpeg)?;
+        fs::rename(&temp, &path)?;
+        Ok(true)
     }
 
     fn path(id: &str) -> PathBuf {
@@ -2068,6 +2091,7 @@ impl PeerConfig {
                 let c = PeerConfig::load(&id);
                 if c.info.platform.is_empty() {
                     fs::remove_file(p).ok();
+                    fs::remove_file(Self::thumbnail_path(id)).ok();
                 }
                 (id.clone(), t.clone(), c)
             })

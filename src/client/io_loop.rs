@@ -2481,6 +2481,11 @@ impl<T: InvokeUiSession> Remote<T> {
                     Some(misc::Union::FollowCurrentDisplay(d_idx)) => {
                         self.handler.set_current_display(d_idx);
                     }
+                    Some(misc::Union::BgdeskWallpaperThumbnail(jpeg))
+                        if self.handler.is_default() =>
+                    {
+                        self.handler.save_wallpaper_thumbnail(&jpeg);
+                    }
                     _ => {}
                 },
                 Some(message::Union::TestDelay(t)) => {

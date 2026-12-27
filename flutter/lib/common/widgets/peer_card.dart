@@ -15,6 +15,7 @@ import '../../models/peer_model.dart';
 import '../../models/platform_model.dart';
 import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 import '../../desktop/widgets/popup_menu.dart';
+import 'peer_thumbnail.dart';
 import 'dart:math' as math;
 
 typedef PopupMenuEntryBuilder = Future<List<mod_menu.PopupMenuEntry<String>>>
@@ -51,10 +52,12 @@ class _PeerCardState extends State<_PeerCard>
   final double _cardRadius = 16;
   final double _tileRadius = 5;
   final double _borderWidth = 2;
+  PeerThumbnail? _thumbnail;
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    _thumbnail = PeerThumbnail.of(widget.peer.id);
     return Obx(() =>
         stateGlobal.isPortrait.isTrue ? _buildPortrait() : _buildLandscape());
   }
@@ -149,6 +152,16 @@ class _PeerCardState extends State<_PeerCard>
         Container(
             decoration: BoxDecoration(
               color: str2color('${peer.id}${peer.platform}', 0x7f),
+              image: _thumbnail == null
+                  ? null
+                  : DecorationImage(
+                      image: _thumbnail!,
+                      fit: BoxFit.cover,
+                      // Contrast for the white platform icon.
+                      colorFilter: const ColorFilter.mode(
+                          Colors.black54, BlendMode.srcATop),
+                      onError: (_, __) {},
+                    ),
               borderRadius: isPortrait
                   ? BorderRadius.circular(_tileRadius)
                   : BorderRadius.only(
@@ -395,12 +408,20 @@ class _PeerCardState extends State<_PeerCard>
           ? '${translate('Tags')}: ${peer.tags.join(', ')}'
           : '',
       child: Stack(children: [
-        child,
+        _thumbnail == null
+            ? child
+            : _buildThumbnailCard(peer, name, _thumbnail!, deco),
         if (_shouldBuildPasswordIcon(peer))
           Positioned(
-            top: 4,
-            left: 12,
-            child: Icon(Icons.key, size: 12, color: Colors.white),
+            // The online state is in the corner of a tile with a thumbnail.
+            top: _thumbnail == null ? 4 : 12,
+            left: _thumbnail == null ? 12 : 30,
+            child: Icon(Icons.key,
+                size: 12,
+                color: Colors.white,
+                shadows: _thumbnail == null
+                    ? null
+                    : const [Shadow(color: Colors.black, blurRadius: 3)]),
           ),
         if (colors.isNotEmpty)
           Positioned(
@@ -412,6 +433,33 @@ class _PeerCardState extends State<_PeerCard>
           )
       ]),
     );
+  }
+
+  Widget _buildThumbnailCard(Peer peer, String name, PeerThumbnail thumbnail,
+      Rx<BoxDecoration?> deco) {
+    final content = ClipRRect(
+      borderRadius: BorderRadius.circular(_cardRadius - _borderWidth),
+      child: PeerThumbnailCard(
+        thumbnail: thumbnail,
+        fallbackColor: str2color('${peer.id}${peer.platform}', 0x7f),
+        platformIcon: getPlatformImage(peer.platform, size: 24),
+        online: Tooltip(
+          message: translate(peer.online ? 'Online' : 'Offline'),
+          waitDuration: const Duration(seconds: 1),
+          child: PeerOnlineDot(color: peer.online ? Colors.green : kColorWarn),
+        ),
+        title: peer.alias.isEmpty ? formatID(peer.id) : peer.alias,
+        name: name,
+        note: _showNote(peer) ? peer.note : '',
+        action: IconTheme.merge(
+          data: const IconThemeData(color: Colors.white),
+          child:
+              checkBoxOrActionMoreLandscape(peer, isTile: false, onImage: true),
+        ),
+      ),
+    );
+    return Obx(
+        () => Container(foregroundDecoration: deco.value, child: content));
   }
 
   List _frontN<T>(List list, int n) {
@@ -459,7 +507,8 @@ class _PeerCardState extends State<_PeerCard>
     }
   }
 
-  Widget checkBoxOrActionMoreLandscape(Peer peer, {required bool isTile}) {
+  Widget checkBoxOrActionMoreLandscape(Peer peer,
+      {required bool isTile, bool onImage = false}) {
     final PeerTabModel peerTabModel = Provider.of(context);
     final selected = peerTabModel.isPeerSelected(peer.id);
     if (peerTabModel.multiSelectionMode) {
@@ -489,18 +538,20 @@ class _PeerCardState extends State<_PeerCard>
         return checkbox.marginOnly(right: right);
       }
     } else {
-      return isWebDesktop ? _actionMoreWeb(peer) : _actionMore(peer);
+      return isWebDesktop
+          ? _actionMoreWeb(peer)
+          : _actionMore(peer, onImage: onImage);
     }
   }
 
-  Widget _actionMore(Peer peer) => Listener(
+  Widget _actionMore(Peer peer, {bool onImage = false}) => Listener(
       onPointerDown: (e) {
         final x = e.position.dx;
         final y = e.position.dy;
         _menuPos = RelativeRect.fromLTRB(x, y, x, y);
       },
       onPointerUp: (_) => _showPeerMenu(peer.id),
-      child: build_more(context));
+      child: build_more(context, onImage: onImage));
 
   Widget _actionMoreWeb(Peer peer) => Semantics(
       container: true,
@@ -1487,7 +1538,7 @@ Widget getOnline(double rightPadding, bool online) {
 }
 
 Widget build_more(BuildContext context,
-    {bool invert = false, VoidCallback? onTap}) {
+    {bool invert = false, bool onImage = false, VoidCallback? onTap}) {
   final RxBool hover = false.obs;
   final button = InkWell(
       borderRadius: BorderRadius.circular(14),
@@ -1495,22 +1546,26 @@ Widget build_more(BuildContext context,
       onHover: (value) => hover.value = value,
       child: Obx(() => CircleAvatar(
           radius: 14,
-          backgroundColor: hover.value
-              ? (invert
-                  ? Theme.of(context).colorScheme.background
-                  : Theme.of(context).scaffoldBackgroundColor)
-              : (invert
-                  ? Theme.of(context).scaffoldBackgroundColor
-                  : Theme.of(context).colorScheme.background),
+          backgroundColor: onImage
+              ? (hover.value ? Colors.black45 : Colors.transparent)
+              : hover.value
+                  ? (invert
+                      ? Theme.of(context).colorScheme.background
+                      : Theme.of(context).scaffoldBackgroundColor)
+                  : (invert
+                      ? Theme.of(context).scaffoldBackgroundColor
+                      : Theme.of(context).colorScheme.background),
           child: Icon(Icons.more_vert,
               size: 18,
-              color: hover.value
-                  ? Theme.of(context).textTheme.titleLarge?.color
-                  : Theme.of(context)
-                      .textTheme
-                      .titleLarge
-                      ?.color
-                      ?.withOpacity(0.5)))));
+              color: onImage
+                  ? Colors.white
+                  : hover.value
+                      ? Theme.of(context).textTheme.titleLarge?.color
+                      : Theme.of(context)
+                          .textTheme
+                          .titleLarge
+                          ?.color
+                          ?.withOpacity(0.5)))));
   if (onTap == null) return button;
   // Serial taps preserve cancellation without waiting for the card's double tap.
   return RawGestureDetector(
