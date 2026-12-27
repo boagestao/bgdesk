@@ -280,7 +280,7 @@ duas revisões; não publicar um pacote falso só para testar.
 
 ## Publicação e reaproveitamento
 
-Tags usam `v<versão>` (atual: `v1.5.3-8`). O feed `updates/<edição>/latest.json` contém a versão
+Tags usam `v<versão>` (atual: `v1.5.3-9`). O feed `updates/<edição>/latest.json` contém a versão
 canônica, a lista de arquivos e a assinatura Ed25519. O aplicativo verifica o
 próprio feed e seleciona seu pacote sem buscar metadados em pastas de versão.
 Não criar novas pastas por atualização. Pacotes permanecem uma única vez na raiz

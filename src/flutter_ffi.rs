@@ -1921,6 +1921,16 @@ pub fn main_remove_peer(id: String) {
     PeerConfig::remove(&id);
 }
 
+/// BGDesk: file with the peer's wallpaper, or an empty string.
+pub fn main_get_peer_thumbnail(id: String) -> SyncReturn<String> {
+    let path = PeerConfig::thumbnail_path(&id);
+    SyncReturn(if path.is_file() {
+        path.to_string_lossy().into_owned()
+    } else {
+        "".to_owned()
+    })
+}
+
 pub fn main_has_hwcodec() -> SyncReturn<bool> {
     SyncReturn(has_hwcodec())
 }
