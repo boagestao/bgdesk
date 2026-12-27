@@ -3,7 +3,7 @@ use crate::{
     send_data, ClipboardFile, CliprdrError, ProgressPercent,
 };
 use base::fs::join_validated_path;
-use hbb_common::{allow_err, log, tokio::time::Instant};
+use hbb_common::{log, tokio::time::Instant};
 use objc2::rc::Id;
 use objc2_foundation::NSProgress;
 use std::{
@@ -23,7 +23,10 @@ use std::{
 const RECV_RETRY_TIMES: usize = 3;
 
 const DOWNLOAD_EXTENSION: &str = "rddownload";
-const RECEIVE_WAIT_TIMEOUT: Duration = Duration::from_millis(5_000);
+// Clipboard replies share the remote-session transport with video and audio.
+// A 4 MiB reply can exceed five seconds even while the connection is healthy.
+const PASTE_BLOCK_SIZE: u32 = 1024 * 1024;
+const RECEIVE_WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 fn create_new_file(path: impl AsRef<Path>) -> std::io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
@@ -183,7 +186,7 @@ impl PasteTask {
                         } else if file_contents.msg_flags != 0x01 {
                             retry_count += 1;
                             if retry_count > RECV_RETRY_TIMES {
-                                task_handle.progress.error = Some(CliprdrError::InvalidRequest {
+                                task_handle.on_error(CliprdrError::InvalidRequest {
                                     description: format!(
                                         "Failed to read file contents, stream id: {}, msg_flags: {}",
                                         file_contents.stream_id,
@@ -192,6 +195,7 @@ impl PasteTask {
                                 });
                             }
                         } else {
+                            retry_count = 0;
                             let resp_list_index = file_contents.stream_id;
                             let Some(file) = &task_handle.files.get(resp_list_index as usize)
                             else {
@@ -503,6 +507,12 @@ impl PasteTaskHandle {
     fn check_receive_timemout(&mut self) -> bool {
         if !self.is_finished() {
             if self.progress.last_sent_time.elapsed() > RECEIVE_WAIT_TIMEOUT {
+                log::error!(
+                    "Clipboard file response timed out: file {}, offset {}, waited {:?}",
+                    self.progress.list_index,
+                    self.progress.offset,
+                    self.progress.last_sent_time.elapsed()
+                );
                 self.progress.error = Some(CliprdrError::InvalidRequest {
                     description: "Failed to read file contents".to_string(),
                 });
@@ -631,7 +641,7 @@ impl PasteTaskHandle {
                 description: format!("Invalid file index: {}", list_index),
             });
         };
-        let cb_requested = min(BLOCK_SIZE as u64, file.size - self.progress.offset);
+        let cb_requested = min(PASTE_BLOCK_SIZE as u64, file.size - self.progress.offset);
         let conn_id = file.conn_id;
         let clip_data_id = file.clip_data_id;
 
@@ -649,7 +659,7 @@ impl PasteTaskHandle {
             have_clip_data_id: true,
             clip_data_id,
         };
-        allow_err!(send_data(conn_id, request));
+        send_data(conn_id, request)?;
         self.progress.last_sent_time = Instant::now();
 
         Ok(())
@@ -750,6 +760,75 @@ mod tests {
             target_dir,
             files,
         }
+    }
+
+    #[test]
+    fn slow_clipboard_reply_survives_the_old_five_second_deadline() {
+        let (_temp, target, _) = test_directories();
+        let mut task = paste_task_handle(
+            target,
+            vec![file_description("slow.bin", FileType::File, 10)],
+        );
+        task.update_next(0).unwrap();
+        task.progress.last_sent_time = Instant::now() - Duration::from_secs(6);
+        assert!(!task.check_receive_timemout());
+        assert!(task.progress.file_handle.is_some());
+
+        task.progress.last_sent_time = Instant::now() - Duration::from_secs(31);
+        assert!(!task.check_receive_timemout());
+
+        task.progress.last_sent_time = Instant::now() - Duration::from_secs(61);
+        assert!(task.check_receive_timemout());
+        task.on_finished();
+        assert!(task.progress.error.is_some());
+        assert!(!Path::new(&task.progress.download_file_path).exists());
+    }
+
+    #[test]
+    fn clipboard_requests_small_blocks_and_preserves_all_bytes() {
+        let (_temp, target, _) = test_directories();
+        let peer = uuid::Uuid::new_v4().to_string();
+        let (conn_id, rx) = crate::get_rx_cliprdr_client(&peer);
+        let mut rx = rx.blocking_lock();
+        let data: Vec<u8> = (0..2_500_000).map(|i| (i % 251) as u8).collect();
+        let mut file = file_description("blocks.bin", FileType::File, data.len() as u64);
+        file.conn_id = conn_id;
+        let mut task = paste_task_handle(target.clone(), vec![file]);
+        task.update_next(0).unwrap();
+        let mut received = 0;
+        while !task.is_finished() {
+            task.send_file_contents_request().unwrap();
+            let ClipboardFile::FileContentsRequest {
+                stream_id,
+                n_position_low,
+                n_position_high,
+                cb_requested,
+                ..
+            } = rx.try_recv().unwrap()
+            else {
+                panic!("expected file contents request");
+            };
+            let offset = ((n_position_high as u32 as u64) << 32) | n_position_low as u32 as u64;
+            assert_eq!(offset, received as u64);
+            assert_eq!(
+                cb_requested as usize,
+                (data.len() - received).min(1024 * 1024)
+            );
+            let end = received + cb_requested as usize;
+            task.handle_file_contents_response(FileContentsResponse {
+                conn_id,
+                msg_flags: 1,
+                stream_id,
+                requested_data: data[received..end].to_vec(),
+            })
+            .unwrap();
+            received = end;
+        }
+        task.on_finished();
+        crate::remove_channel_by_conn_id(conn_id);
+        assert_eq!(received, data.len());
+        assert!(task.progress.error.is_none());
+        assert_eq!(std::fs::read(target.join("blocks.bin")).unwrap(), data);
     }
 
     #[test]

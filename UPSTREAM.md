@@ -39,6 +39,10 @@ Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
   `DartProject::set_impeller_switch` ainda existe: sem ele a função não faz nada.
 - Windows: o runner Flutter trata `--service-control` antes de carregar `libbgdesk.dll`.
 - macOS: entitlements com câmera (View Camera) somados à desabilitação de validação de bibliotecas.
+- macOS: cópia de arquivos pelo clipboard pede blocos de 1 MiB com prazo de 60 s,
+  pois compartilha o transporte da sessão remota. O arquivo temporário do Finder e
+  seu observador duram até substituição/limpeza do clipboard; preserve novas tentativas
+  de colar e o reconhecimento dos caminhos `/tmp` e `/private/tmp` para evitar eco.
 - Traduções: chaves e textos `RustDesk` são renomeados para `BGDesk`, inclusive
   `BGDesk storage`. As chaves próprias, como `connection_failed_check_internet`,
   são preservadas. `selinux_tip` saiu junto com o cartão removido no upstream.
@@ -95,7 +99,7 @@ conflitos mantendo as personalizações acima e atualize o manifesto.
 `scripts/update-rustdesk.sh` é um auxiliar de cópia e relatório; seus avisos de
 merge manual devem ser resolvidos antes de finalizar uma atualização.
 O script de branding preserva versões. A base upstream é 1.5.3, enquanto a
-revisão do aplicativo é 1.5.3-7 (Flutter 1.5.3-7+78); não redefinir a revisão
+revisão do aplicativo é 1.5.3-8 (Flutter 1.5.3-8+79); não redefinir a revisão
 nem os locks ao reaplicar branding. A primeira migração é manual.
 
 ## Atualizador assinado
@@ -154,3 +158,9 @@ Preserve esse isolamento ao integrar testes do upstream. Com ele, `cargo test --
 (289) e `cargo test -p hbb_common --lib` (107) passam por completo.
 Builds completos de distribuição e testes em Windows, Linux, Android e iOS não
 foram executados nesta sincronização.
+
+Na revisão 1.5.3-8, os 14 testes Python de metadados, sete do website e 102 de CI
+(quatro pulados), além das 91 checagens de caminhos, passaram em Linux. A execução
+Rust local parou na dependência `openssl-sys`, incompatível com o OpenSSL 4 instalado.
+Os novos testes nativos de clipboard e a reprodução Windows → Finder com vídeo ativo,
+arquivo grande, conexão lenta e nova tentativa de Cmd+V ainda precisam rodar em macOS.

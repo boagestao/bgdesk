@@ -125,7 +125,16 @@ pub fn is_file_url_set_by_rustdesk(url: &Vec<String>) -> bool {
     url.iter()
         .next()
         .map(|s| {
-            for prefix in &["file:///tmp/.rustdesk_", "//tmp/.rustdesk_"] {
+            // Arboard returns NSURL.path(), not necessarily a file URL. macOS
+            // can also canonicalize /tmp to /private/tmp. Accept older providers'
+            // double slash paths so our placeholder is never sent back as a local file.
+            for prefix in &[
+                "/tmp/.rustdesk_",
+                "/private/tmp/.rustdesk_",
+                "file:///tmp/.rustdesk_",
+                "file:///private/tmp/.rustdesk_",
+                "//tmp/.rustdesk_",
+            ] {
                 if s.starts_with(prefix) {
                     return s[prefix.len()..].parse::<uuid::Uuid>().is_ok();
                 }
@@ -133,6 +142,33 @@ pub fn is_file_url_set_by_rustdesk(url: &Vec<String>) -> bool {
             false
         })
         .unwrap_or(false)
+}
+
+#[cfg(all(test, feature = "unix-file-copy-paste", target_os = "macos"))]
+mod macos_file_url_tests {
+    use super::is_file_url_set_by_rustdesk;
+
+    #[test]
+    fn recognizes_own_placeholder_without_echoing_it_to_windows() {
+        let id = "cae3aaf4-1234-4a80-aefe-123456789abc";
+        for prefix in [
+            "/tmp/.rustdesk_",
+            "/private/tmp/.rustdesk_",
+            "file:///tmp/.rustdesk_",
+            "file:///private/tmp/.rustdesk_",
+            "//tmp/.rustdesk_",
+        ] {
+            assert!(is_file_url_set_by_rustdesk(&vec![format!("{prefix}{id}")]));
+        }
+        for path in ["/tmp/.rustdesk_other", "/Users/me/document.pdf"] {
+            assert!(!is_file_url_set_by_rustdesk(&vec![path.to_owned()]));
+        }
+        assert!(!is_file_url_set_by_rustdesk(&vec![]));
+        assert!(!is_file_url_set_by_rustdesk(&vec![
+            format!("/tmp/.rustdesk_{id}"),
+            "/Users/me/document.pdf".to_owned(),
+        ]));
+    }
 }
 
 #[cfg(feature = "unix-file-copy-paste")]

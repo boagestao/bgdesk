@@ -17,11 +17,10 @@ use std::{
     io,
     path::Path,
     sync::{
-        mpsc::{channel, Receiver, RecvTimeoutError, Sender},
+        mpsc::{channel, Receiver, Sender},
         Arc, Mutex,
     },
     thread,
-    time::Duration,
 };
 
 lazy_static::lazy_static! {
@@ -65,10 +64,16 @@ unsafe impl Sync for PasteboardContext {}
 impl Drop for PasteboardContext {
     fn drop(&mut self) {
         self.observer.lock().unwrap().stop();
+        if let Some(tx) = self.tx_remove_file.take() {
+            tx.send(String::new()).ok();
+        }
         if let Some(tx_handle) = self.tx_handle.take() {
             if tx_handle.tx.send(Ok(PasteObserverInfo::exit_msg())).is_ok() {
                 tx_handle.handle.join().ok();
             }
+        }
+        if let Some(handle) = self.remove_file_handle.take() {
+            handle.join().ok();
         }
     }
 }
@@ -139,7 +144,9 @@ impl PasteboardContext {
         thread::spawn(move || {
             let mut cur_file: Option<String> = None;
             loop {
-                match rx.recv_timeout(Duration::from_secs(30)) {
+                // Keep the placeholder valid for repeated pastes, including after a
+                // failed or slow transfer. A new provider, clear, or shutdown removes it.
+                match rx.recv() {
                     Ok(path) => {
                         if let Some(file) = cur_file.take() {
                             if !file.is_empty() {
@@ -150,15 +157,13 @@ impl PasteboardContext {
                             cur_file = Some(path);
                         }
                     }
-                    Err(e) => {
+                    Err(_) => {
                         if let Some(file) = cur_file.take() {
                             if !file.is_empty() {
                                 std::fs::remove_file(&file).ok();
                             }
                         }
-                        if e == RecvTimeoutError::Disconnected {
-                            break;
-                        }
+                        break;
                     }
                 }
             }
@@ -167,6 +172,7 @@ impl PasteboardContext {
 
     // Just removing the file can also make paste option in the context menu disappear.
     fn empty_clipboard_(&mut self, _conn_id: i32) -> bool {
+        self.observer.lock().unwrap().stop();
         self.tx_remove_file
             .as_ref()
             .map(|tx| tx.send("".to_string()).ok());
@@ -262,6 +268,10 @@ impl PasteboardContext {
                 });
             };
 
+            self.observer.lock().unwrap().stop();
+            if let Some(tx) = self.tx_remove_file.as_ref() {
+                tx.send(String::new()).ok();
+            }
             autoreleasepool(|_| self.set_clipboard_item(tx_handle, conn_id, file_descriptor_id))?;
         } else {
             return Err(CliprdrError::CommonError {
@@ -400,7 +410,8 @@ fn handle_paste_result(task_info: &PasteObserverInfo) {
         .unwrap()
         .replace(task_info.clone());
     // to-do: add a timeout to clear data in `PASTE_OBSERVER_INFO`.
-    std::fs::remove_file(&task_info.source_path).ok();
+    // Finder copies this placeholder again on the next Cmd+V. Removing the
+    // source here turned the clipboard into a dangling file URL after one paste.
     std::fs::remove_file(&task_info.target_path).ok();
     let data = ClipboardFile::FormatDataRequest {
         requested_format_id: task_info.file_descriptor_id,
@@ -429,4 +440,42 @@ pub fn create_pasteboard_context() -> ResultType<Box<PasteboardContext>> {
     });
     context.init();
     Ok(context)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_paste_keeps_source_and_requests_files_again() {
+        let peer = uuid::Uuid::new_v4().to_string();
+        let (conn_id, rx) = crate::get_rx_cliprdr_client(&peer);
+        let mut rx = rx.blocking_lock();
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        let source = dir.join("source");
+        let target = dir.join("pasted");
+        std::fs::write(&source, []).unwrap();
+        let info = PasteObserverInfo {
+            file_descriptor_id: 42,
+            conn_id,
+            source_path: source.to_string_lossy().into_owned(),
+            target_path: target.to_string_lossy().into_owned(),
+        };
+        for _ in 0..2 {
+            std::fs::copy(&source, &target).unwrap();
+            handle_paste_result(&info);
+            assert!(source.exists());
+            assert!(!target.exists());
+            assert!(matches!(
+                rx.try_recv().unwrap(),
+                ClipboardFile::FormatDataRequest {
+                    requested_format_id: 42,
+                }
+            ));
+        }
+        crate::remove_channel_by_conn_id(conn_id);
+        *PASTE_OBSERVER_INFO.lock().unwrap() = None;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
