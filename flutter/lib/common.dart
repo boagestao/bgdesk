@@ -1803,7 +1803,11 @@ Widget getPlatformImage(String platform, {double size = 50}) {
   }
   if (platform == kPeerPlatformMacOS) {
     platform = 'mac';
+  } else if (platform == kPeerPlatformWebDesktop) {
+    // BGDesk: a screen shared from the browser, on a system it does not tell.
+    platform = 'web';
   } else if (platform != kPeerPlatformLinux &&
+      platform != kPeerPlatformIOS &&
       platform != kPeerPlatformAndroid) {
     platform = 'win';
   } else {
