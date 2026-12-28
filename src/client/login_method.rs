@@ -308,6 +308,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn browser_sessions_keep_their_settings_without_being_stored() {
+        let mut lc = client::LoginConfigHandler::default();
+        lc.id = "987654320".to_owned();
+        lc.handle_peer_info(&PeerInfo {
+            platform: "Windows".to_owned(),
+            ..Default::default()
+        });
+        lc.save_view_style("original".to_owned());
+        lc.set_option("zoom".to_owned(), "2".to_owned());
+        assert_eq!(lc.view_style, "original");
+        assert_eq!(lc.get_option("zoom"), "2");
+        assert_eq!(lc.info.platform, "Windows");
+        assert!(!PeerConfig::exists(&lc.id));
+    }
+
     #[tokio::test]
     async fn request_approval_preserves_saved_password() {
         let (mut stream, mut peer) = connection().await;
