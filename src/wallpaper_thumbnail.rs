@@ -231,6 +231,9 @@ mod host {
         }
     }
 
+    // The generated bridge header goes into the Swift build, which must not see a second
+    // declaration of Apple's functions.
+    /// cbindgen:ignore
     #[cfg(target_os = "macos")]
     mod platform {
         use super::*;
