@@ -24,9 +24,7 @@ pub fn path() -> ResultType<PathBuf> {
         (&["swww-daemon"], |p| swww(p, "swww")),
         (&["quickshell"], omarchy),
         (&["plasmashell"], kde),
-        (&["cinnamon"], |p| {
-            gsettings_wallpaper(p, "org.cinnamon.desktop.background", "picture-uri")
-        }),
+        (&["cinnamon"], cinnamon),
         (&["xfdesktop"], xfce),
         (&["cosmic-bg"], cosmic),
         (&["pcmanfm", "pcmanfm-qt"], pcmanfm),
@@ -282,6 +280,34 @@ fn gsettings_wallpaper(process: &Process, schema: &str, key: &str) -> ResultType
     Ok(path.replace("${prefix}", "/usr").into())
 }
 
+fn cinnamon(process: &Process) -> ResultType<PathBuf> {
+    let schema = "org.cinnamon.desktop.background";
+    // Cinnamon 6.8 moves the wallpaper to this list and empties the old key.
+    let list = gsettings(process, schema, "picture-uri-list").unwrap_or_default();
+    match cinnamon_image(&list)? {
+        Some(path) => Ok(path.into()),
+        None => gsettings_wallpaper(process, schema, "picture-uri"),
+    }
+}
+
+/// The image of the first monitor in a list like `[{'picture-uri': <'file:///a.png'>, ...}]`.
+fn cinnamon_image(list: &str) -> ResultType<Option<String>> {
+    let Some((_, monitor)) = list.split_once('{') else {
+        return Ok(None);
+    };
+    let monitor = monitor
+        .split_once("}")
+        .map_or(monitor, |(monitor, _)| monitor);
+    let value = |key: &str| {
+        let (_, value) = monitor.split_once(&format!("'{}': <", key))?;
+        Some(gsettings_string(value.split_once('>')?.0))
+    };
+    if value("picture-options").map_or(false, |o| o == "none") {
+        bail!("the desktop uses a solid color");
+    }
+    Ok(value("picture-uri").filter(|path| !path.is_empty()))
+}
+
 fn gnome(process: &Process) -> ResultType<PathBuf> {
     let schema = "org.gnome.desktop.background";
     let scheme = gsettings(process, "org.gnome.desktop.interface", "color-scheme");
@@ -507,6 +533,22 @@ mod tests {
             "/home/d'avila.png"
         );
         assert_eq!(gsettings_string("''"), "");
+    }
+
+    #[test]
+    fn reads_the_first_monitor_of_cinnamon() {
+        let list = "[{'connector': <'DP-1'>, 'picture-uri': <'file:///a%20b.jpg'>, \
+                    'picture-options': <'zoom'>}, {'picture-uri': <'file:///c.jpg'>}]";
+        let image = cinnamon_image(list).unwrap();
+        assert_eq!(image.as_deref(), Some("file:///a%20b.jpg"));
+        assert!(cinnamon_image(
+            "[{'picture-uri': <'file:///a.jpg'>, 'picture-options': <'none'>}]"
+        )
+        .is_err());
+        // Older versions have no list, and a new one is empty until it is migrated.
+        assert_eq!(cinnamon_image("").unwrap(), None);
+        assert_eq!(cinnamon_image("@aa{sv} []").unwrap(), None);
+        assert_eq!(cinnamon_image("[{'picture-uri': <''>}]").unwrap(), None);
     }
 
     #[test]
