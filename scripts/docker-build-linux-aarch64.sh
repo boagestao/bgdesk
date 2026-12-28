@@ -44,6 +44,7 @@ docker run --platform linux/arm64 --rm \
   -e BUILD_BRIDGES="${BUILD_BRIDGES}" \
   -e BGDESK_REQUIRE_BRIDGE="${BGDESK_REQUIRE_BRIDGE:-0}" \
   -e BGDESK_CLIENTE="${BGDESK_CLIENTE}" \
+  -e BGDESK_UPDATE_ORIGIN \
   -e BGDESK_BUILD_OUT_DIR="${BGDESK_BUILD_OUT_DIR}" \
   -e CARGO_INCREMENTAL=1 \
   -v "${ROOT}:/root/bgdesk" \

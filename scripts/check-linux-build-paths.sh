@@ -145,6 +145,13 @@ require_grep docker/build-linux-x86_64.dockerfile 'COPY vcpkg\.json' 'x86_64 doc
 require_not_grep docker/build-linux-x86_64.entrypoint.sh 'vcpkg install' 'x86_64 entrypoint does not install vcpkg'
 
 echo
+echo "-- Linux update origin reaches the container --"
+for arch in x86_64 aarch64; do
+  require_grep "scripts/docker-build-linux-$arch.sh" '^  -e BGDESK_UPDATE_ORIGIN ' "$arch container receives BGDESK_UPDATE_ORIGIN"
+done
+require_grep .github/actions/build-edition/action.yml 'check-linux-update-origin\.sh' 'CI checks the origin in the Linux packages'
+
+echo
 echo "-- build.py Linux arch selection --"
 require_grep build.py '_linux_is_arm64' 'build.py detects Linux arch'
 require_grep build.py 'build/linux/x64/release/bundle' 'build.py supports x64 flutter bundle'

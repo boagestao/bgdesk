@@ -118,6 +118,13 @@ runs:
         args=("linux-$ARCH")
         [[ "$BGDESK_CLIENTE" == 0 ]] || args=(cliente "linux-$ARCH")
         bash build.sh "${args[@]}"
+    - name: Check the update origin compiled into the Linux packages
+      if: inputs.platform == 'linux'
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+        EDITION: ${{ inputs.edition }}
+      run: bash scripts/ci/check-linux-update-origin.sh "build/linux-$ARCH-$EDITION/bgdesk-$EDITION-$ARCH.deb"
     - name: Package the existing Linux x64 bundle for Arch
       if: inputs.platform == 'linux' && inputs.arch == 'x86_64'
       shell: bash
