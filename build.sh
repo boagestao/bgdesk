@@ -279,6 +279,7 @@ generate_bridge_windows() {
     retry flutter pub get
     dart run build_runner build --delete-conflicting-outputs
   )
+  "${PYTHON:-python3}" "$ROOT/scripts/ci/bridge.py" --stamp
 }
 
 bridge_exists() {
@@ -307,8 +308,8 @@ ensure_bridge() {
     popd >/dev/null
     return
   fi
-  if [[ "${BUILD_BRIDGES}" != "1" ]] && bridge_exists; then
-    echo "[build] bridge já existe — pulando geração (use --build-bridges para recriar)"
+  if [[ "${BUILD_BRIDGES}" != "1" ]] && "${PYTHON:-python3}" "$ROOT/scripts/ci/bridge.py" --check; then
+    echo "[build] bridge versionado em dia — sem regenerar"
     pushd flutter >/dev/null
     retry flutter pub get
     popd >/dev/null
@@ -317,7 +318,7 @@ ensure_bridge() {
   if [[ "${BUILD_BRIDGES}" == "1" ]]; then
     echo "[build] --build-bridges: regenerando bridge..."
   else
-    echo "[build] bridge ausente — gerando..."
+    echo "[build] bridge desatualizado — gerando..."
   fi
   generate_bridge
 }

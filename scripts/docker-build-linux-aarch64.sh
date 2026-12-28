@@ -48,7 +48,9 @@ docker run --platform linux/arm64 --rm \
   -e BGDESK_BUILD_OUT_DIR="${BGDESK_BUILD_OUT_DIR}" \
   -e CARGO_INCREMENTAL=1 \
   -v "${ROOT}:/root/bgdesk" \
-  -v bgdesk-target-aarch64:/root/bgdesk/target \
+  -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" \
+  -e BGDESK_REUSE_RUST_DEPS="$([[ -n "${BGDESK_DOCKER_TARGET_DIR:-}" ]] && echo 1 || echo 0)" \
+  -v "${BGDESK_DOCKER_TARGET_DIR:-bgdesk-target-aarch64}:/root/bgdesk/target" \
   -v bgdesk-cargo-registry:/root/.cargo/registry \
   -v bgdesk-cargo-git:/root/.cargo/git \
   -v bgdesk-pub-cache:/root/.pub-cache \

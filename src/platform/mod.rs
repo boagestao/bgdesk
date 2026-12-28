@@ -21,6 +21,9 @@ pub mod delegate;
 pub mod linux;
 
 #[cfg(target_os = "linux")]
+pub mod linux_wallpaper;
+
+#[cfg(target_os = "linux")]
 pub mod gtk_sudo;
 
 #[cfg(target_os = "android")]

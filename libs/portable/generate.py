@@ -6,6 +6,7 @@ import subprocess
 from hashlib import md5
 import brotli
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 
 # 4GB maximum
 length_count = 4
@@ -41,12 +42,18 @@ def generate_md5_table(folder: str, level, exclude: str = None) -> dict:
             print(f"Processing {full_path}...")
             f = open(full_path, "rb")
             content = f.read()
-            content_compressed = brotli.compress(
-                content, quality=level)
             md5_generator.update(content)
             md5_code = md5_generator.hexdigest().encode(encoding=encoding)
-            res[full_path] = (content_compressed, md5_code)
+            res[full_path] = (content, md5_code)
     os.chdir(curdir)
+    # brotli releases the GIL: the files are compressed at the same time, with the same bytes and
+    # in the same order.
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        compressed = pool.map(
+            lambda content: brotli.compress(content, quality=level),
+            [content for content, _ in res.values()])
+        res = {path: (data, md5_code) for (path, (_, md5_code)), data
+               in zip(res.items(), compressed)}
     if skip and not excluded:
         raise ValueError(f"excluded file was not found in {folder}: {exclude}")
     return res

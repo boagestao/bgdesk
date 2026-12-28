@@ -13,15 +13,31 @@ A matriz mantém seis máquinas e exige 26 pacotes internos das edições distri
 tem 23 pacotes: dois APKs universais e 21 instaladores desktop; os três EXEs Windows são somente Setup (cliente x86/x64 e suporte x64). Um conjunto
 incompleto não substitui o `latest.json`.
 
-O bridge Flutter–Rust é gerado uma vez, num job Ubuntu anterior às compilações.
-O resultado fica em cache pela hash de `src/flutter_ffi.rs` e
-`scripts/generate-bridge.sh` (versão do codegen e do Flutter 3.44.4 do Freezed),
-e também como artefato `flutter-bridge`. Versão do aplicativo, pubspec e o SDK
-estável do app não invalidam esse cache. O toolchain de codegen (Rust,
-cargo-expand, Flutter estável e Flutter 3.44.4) tem cache próprio, usado só
-quando o FFI ou o gerador mudam. Cada plataforma baixa o artefato e recusa
-recompilar se ele não estiver presente. Os arquivos gerados são os mesmos para
-macOS, Windows, Linux e Android.
+O bridge Flutter–Rust é versionado no repositório, igual para macOS, Windows, Linux e
+Android. `flutter/bridge.sha256` guarda a impressão digital do que o gerador lê:
+`src/flutter_ffi.rs`, `scripts/generate-bridge.sh` e as funções `extern "C"` de `src/`.
+O preflight compara com `scripts/ci/bridge.py --check`. Em dia, o job `flutter bridge` é
+pulado. Desatualizado, esse job gera o bridge uma vez para todas as plataformas, avisa na
+execução e publica o artefato `flutter-bridge`, que deve ser commitado. Versão do
+aplicativo, pubspec e o SDK Flutter do app não o invalidam.
+
+## O que é reaproveitado entre versões
+
+| O quê | Onde fica | O que invalida |
+| --- | --- | --- |
+| Bridge Flutter–Rust | repositório | FFI, funções C exportadas ou o gerador |
+| Crates de terceiros compiladas (`rust-deps-v1`) | cache do Actions | dependências ou features do Cargo, versão do Rust, bibliotecas nativas, Dockerfile |
+| Bibliotecas nativas: FFmpeg, libvpx etc. (`vcpkg-v3`) | cache do Actions | `vcpkg.json`, `res/vcpkg*` ou o commit do vcpkg |
+| Imagens Linux, com ferramentas e bibliotecas nativas | `ghcr.io/boagestao/bgdesk/build-linux-*` | Dockerfile, `vcpkg.json` ou `res/vcpkg*` |
+| Downloads do Gradle (`gradle-v1`) | cache do Actions | arquivos Gradle ou `pubspec.yaml` |
+
+A versão do BGDesk não entra em nenhuma dessas chaves. Uma versão nova compila somente
+as crates do próprio BGDesk, o Flutter e os pacotes. `scripts/ci/rust_cache.py --prune`
+remove as crates do BGDesk antes de salvar: a configuração privada é compilada nelas e
+não pode ir para o cache. Se sobrar alguma, o script falha e nada é salvo.
+
+O cache do Actions tem limite de 10 GB por repositório e descarta o que foi usado há mais
+tempo. Por isso ele guarda só o que demora a compilar; SDKs e fontes são baixados de novo.
 
 São seis jobs paralelos, em máquinas nativas do GitHub. Cada job prepara o
 ambiente uma vez e compila primeiro o cliente, depois o suporte, na mesma máquina:
@@ -62,11 +78,10 @@ ambiente uma vez e compila primeiro o cliente, depois o suporte, na mesma máqui
 O Rust está fixado em `1.98.0`, usado na validação local. Mac, Windows e Android leem o pin
 de `scripts/flutter-stable-version`. Os geradores do bridge usam um SDK de
 ferramentas separado para manter compatibilidade com o analyzer do Freezed.
-Há cache de dependências nativas e de camadas Docker; o primeiro build é mais lento.
+O primeiro build depois de invalidar um cache é mais lento.
 Rust, Flutter, vcpkg e as ferramentas de assinatura são preparados uma vez por
 plataforma e arquitetura. As duas edições compartilham downloads e dependências
-compiladas do Cargo; no Linux também usam a mesma imagem e os mesmos volumes
-Docker. Os artefatos de cada edição são guardados separadamente antes de iniciar
+compiladas do Cargo; no Linux também usam a mesma imagem Docker. Os artefatos de cada edição são guardados separadamente antes de iniciar
 a próxima, sem apagar o cache de compilação entre elas. A publicação continua
 exigindo os 26 arquivos internos das edições distribuídas em cada plataforma.
 
@@ -356,7 +371,7 @@ e enviados como artefatos da execução atual com `build-source.json` registrand
 commit e run originais. Reaproveitar esses pacotes não cria pré-releases: a
 release `v<versão>` continua como referência, e arquivos idênticos já publicados
 não são enviados de novo.
-Se todos os alvos forem reaproveitados, até a geração do bridge é pulada.
+A geração do bridge é pulada quando ele está em dia ou todos os alvos são reaproveitados.
 O job de publicação usa `always()` com sucesso explícito de preflight e build,
 para que esse bridge pulado não impeça a publicação da matriz reaproveitada.
 A release estável e os feeds já publicados não são substituídos por esse mecanismo.
