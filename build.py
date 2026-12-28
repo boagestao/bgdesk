@@ -1077,7 +1077,8 @@ def build_flutter_dmg(version, features):
     if not skip_cargo:
         # set minimum osx build target, now is 10.14, which is the same as the flutter xcode project
         system2(
-            f'MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --features {features} --release')
+            # The app uses the library and the service; the other binaries are not shipped.
+            f'MACOSX_DEPLOYMENT_TARGET=10.14 cargo build --features {features} --lib --bin service --release')
     # copy dylib
     system2(
         "cp target/release/liblibrustdesk.dylib target/release/librustdesk.dylib")

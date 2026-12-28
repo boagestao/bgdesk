@@ -133,17 +133,23 @@ class ReuseBuildTests(unittest.TestCase):
         self.assertTrue(target['needs_build'])
         self.assertEqual(target['reuse_run'], '')
 
-    def test_bridge_cache_reuses_generated_files_until_ffi_or_generator_changes(self):
+    def test_bridge_job_runs_only_when_the_versioned_bridge_is_outdated(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/release.yml').read_text()
         job = workflow.split('name: flutter bridge', 1)[1].split('\n  build:', 1)[0]
-        self.assertIn("hashFiles('src/flutter_ffi.rs', 'scripts/generate-bridge.sh')", job)
-        self.assertIn('flutter-bridge-v2-', job)
-        self.assertIn('Restore bridge codegen tools', job)
-        self.assertIn('expand1.0.95', job)
-        self.assertNotIn('pubspec.yaml', job)
-        self.assertNotIn('pubspec.lock', job)
-        generated_key = job.split('key: flutter-bridge-v2-', 1)[1].split('\n', 1)[0]
-        self.assertNotIn('flutter-stable-version', generated_key)
+        self.assertIn("needs.preflight.outputs.bridge_current != 'true'", job)
+        self.assertIn('flutter/bridge.sha256', job)
+        build = workflow.split('\n  build:', 1)[1]
+        self.assertIn("needs.bridges.result == 'skipped'", build)
+        download = build.split('- name: Use the bridge generated in this run', 1)[1].split('- uses:', 1)[0]
+        self.assertIn("needs.bridges.result == 'success'", download)
+
+    def test_rust_cache_is_pruned_before_saving_and_follows_the_native_libraries(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/release.yml').read_text()
+        self.assertLess(workflow.index('rust_cache.py --prune target'), workflow.index('Save compiled Rust dependencies'))
+        self.assertIn("if: steps.rust-prune.outcome == 'success'", workflow)
+        for line in workflow.splitlines():
+            if 'rust-deps-v1-' in line:
+                self.assertIn('res/vcpkg/**', line)
 
     def test_bare_app_mislabeled_as_setup_is_rejected_even_with_correct_hash(self):
         with tempfile.TemporaryDirectory() as tmp:

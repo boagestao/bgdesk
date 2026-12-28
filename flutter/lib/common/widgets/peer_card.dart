@@ -301,105 +301,6 @@ class _PeerCardState extends State<_PeerCard>
     final name = hideUsernameOnCard == true
         ? peer.hostname
         : '${peer.username}${peer.username.isNotEmpty && peer.hostname.isNotEmpty ? '@' : ''}${peer.hostname}';
-    final child = Card(
-      color: Colors.transparent,
-      elevation: 0,
-      margin: EdgeInsets.zero,
-      // to-do: memory leak here, more investigation needed.
-      // Continious rebuilds of `Obx()` will cause memory leak here.
-      // The simple demo does not have this issue.
-      child: Obx(
-        () => Container(
-          foregroundDecoration: deco.value,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(_cardRadius - _borderWidth),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: Container(
-                    color: str2color('${peer.id}${peer.platform}', 0x7f),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(6),
-                                child:
-                                    getPlatformImage(peer.platform, size: 60),
-                              ),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Tooltip(
-                                      message: name,
-                                      waitDuration: const Duration(seconds: 1),
-                                      child: Text(
-                                        name,
-                                        style: const TextStyle(
-                                            color: Colors.white70,
-                                            fontSize: 12),
-                                        textAlign: TextAlign.center,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (_showNote(peer))
-                                Row(
-                                  children: [
-                                    Expanded(
-                                        child: Tooltip(
-                                      message: peer.note,
-                                      waitDuration: const Duration(seconds: 1),
-                                      child: Text(
-                                        peer.note,
-                                        style: const TextStyle(
-                                            color: Colors.white38,
-                                            fontSize: 10),
-                                        textAlign: TextAlign.center,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ))
-                                  ],
-                                ),
-                            ],
-                          ).paddingOnly(top: 4.0, left: 4.0, right: 4.0),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Container(
-                  color: Theme.of(context).colorScheme.background,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                          child: Row(children: [
-                        getOnline(8, peer.online),
-                        Expanded(
-                            child: Text(
-                          peer.alias.isEmpty ? formatID(peer.id) : peer.alias,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        )),
-                      ]).paddingSymmetric(vertical: 8)),
-                      checkBoxOrActionMoreLandscape(peer, isTile: false),
-                    ],
-                  ).paddingSymmetric(horizontal: 12.0),
-                )
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-
     final colors = _frontN(peer.tags, 25)
         .map((e) => gFFI.abModel.getCurrentAbTagColor(e))
         .toList();
@@ -408,20 +309,16 @@ class _PeerCardState extends State<_PeerCard>
           ? '${translate('Tags')}: ${peer.tags.join(', ')}'
           : '',
       child: Stack(children: [
-        _thumbnail == null
-            ? child
-            : _buildThumbnailCard(peer, name, _thumbnail!, deco),
+        _buildCardContent(peer, name, deco),
         if (_shouldBuildPasswordIcon(peer))
-          Positioned(
-            // The online state is in the corner of a tile with a thumbnail.
-            top: _thumbnail == null ? 4 : 12,
-            left: _thumbnail == null ? 12 : 30,
+          const Positioned(
+            // Beside the online state.
+            top: 12,
+            left: 30,
             child: Icon(Icons.key,
                 size: 12,
                 color: Colors.white,
-                shadows: _thumbnail == null
-                    ? null
-                    : const [Shadow(color: Colors.black, blurRadius: 3)]),
+                shadows: [Shadow(color: Colors.black, blurRadius: 3)]),
           ),
         if (colors.isNotEmpty)
           Positioned(
@@ -435,14 +332,13 @@ class _PeerCardState extends State<_PeerCard>
     );
   }
 
-  Widget _buildThumbnailCard(Peer peer, String name, PeerThumbnail thumbnail,
-      Rx<BoxDecoration?> deco) {
+  Widget _buildCardContent(Peer peer, String name, Rx<BoxDecoration?> deco) {
     final content = ClipRRect(
       borderRadius: BorderRadius.circular(_cardRadius - _borderWidth),
       child: PeerThumbnailCard(
-        thumbnail: thumbnail,
-        fallbackColor: str2color('${peer.id}${peer.platform}', 0x7f),
-        platformIcon: getPlatformImage(peer.platform, size: 24),
+        thumbnail: _thumbnail,
+        color: str2color('${peer.id}${peer.platform}', 0x7f),
+        platformIcon: (size) => getPlatformImage(peer.platform, size: size),
         online: Tooltip(
           message: translate(peer.online ? 'Online' : 'Offline'),
           waitDuration: const Duration(seconds: 1),

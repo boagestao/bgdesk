@@ -27,14 +27,14 @@ env:
   RUST_VERSION: '1.98.0'
   VCPKG_COMMIT_ID: '9e593bb18ea69cc5095e012465dcd675a822ed0d'
   BGDESK_UPDATE_ORIGIN: ${{ vars.R2_PUBLIC_ORIGIN || 'https://bgdesk.com' }}
-  CARGO_BUILD_JOBS: '2'
+  CARGO_BUILD_JOBS: '4'
   # Network resilience: Cargo, pip and boto3 retry transient failures themselves; shell steps
   # that download go through scripts/ci/retry.sh (3 attempts).
   CARGO_NET_RETRY: '5'
   PIP_RETRIES: '5'
   AWS_RETRY_MODE: standard
   AWS_MAX_ATTEMPTS: '5'
-  VCPKG_MAX_CONCURRENCY: '2'
+  VCPKG_MAX_CONCURRENCY: '4'
   VCPKG_CLEAN_AFTER_BUILD: '1'
 
 jobs:
@@ -53,6 +53,8 @@ jobs:
       needs_build: ${{ steps.reuse.outputs.needs_build }}
       publish: ${{ steps.plan.outputs.publish }}
       new_release: ${{ steps.remote.outputs.new_release }}
+      bridge_current: ${{ steps.inputs.outputs.bridge_current }}
+      rust_deps: ${{ steps.inputs.outputs.rust_deps }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -90,6 +92,16 @@ jobs:
           python -m unittest discover -s res/update -p 'test_website_release.py'
           python -m unittest discover -s scripts/ci -p 'test_*.py'
           bash scripts/check-linux-build-paths.sh
+      - name: Identify the versioned bridge and the Rust dependencies
+        id: inputs
+        run: |
+          if python scripts/ci/bridge.py --check; then
+            echo 'bridge_current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::The versioned Flutter bridge is outdated and will be generated in this run. Commit the flutter-bridge artifact.'
+            echo 'bridge_current=false' >> "$GITHUB_OUTPUT"
+          fi
+          echo "rust_deps=$(python scripts/ci/rust_cache.py --key)" >> "$GITHUB_OUTPUT"
       - name: Find approved builds of the same version
         id: reuse
         env:
@@ -110,7 +122,8 @@ jobs:
 
   bridges:
     name: flutter bridge
-    if: needs.preflight.outputs.needs_build == 'true'
+    # The bridge is versioned: this only runs after a change that was not generated locally.
+    if: needs.preflight.outputs.needs_build == 'true' && needs.preflight.outputs.bridge_current != 'true'
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -118,23 +131,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Restore generated bridge
-        id: bridge-cache
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: |
-            src/bridge_generated.rs
-            src/bridge_generated.io.rs
-            flutter/lib/generated_bridge.dart
-            flutter/lib/generated_bridge.freezed.dart
-            flutter/macos/Runner/bridge_generated.h
-            flutter/ios/Runner/bridge_generated.h
-          # Only FFI input and the generator (codegen + Freezed SDK pins). App
-          # version, pubspec and the stable app Flutter SDK must not regenerate.
-          key: flutter-bridge-v2-${{ hashFiles('src/flutter_ffi.rs', 'scripts/generate-bridge.sh') }}
       - name: Restore bridge codegen tools
         id: bridge-tools
-        if: steps.bridge-cache.outputs.cache-hit != 'true'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
@@ -144,7 +142,6 @@ jobs:
             .tools/flutter-bridge-tools
           key: flutter-bridge-tools-v1-${{ env.RUST_VERSION }}-expand1.0.95-${{ hashFiles('scripts/generate-bridge.sh', 'scripts/flutter-stable-version') }}
       - name: Install bridge tools
-        if: steps.bridge-cache.outputs.cache-hit != 'true'
         run: |
           bash scripts/ci/retry.sh sudo apt-get update
           bash scripts/ci/retry.sh sudo apt-get install -y clang cmake curl git libclang-dev llvm pkg-config unzip xz-utils
@@ -159,7 +156,6 @@ jobs:
           source "$HOME/.cargo/env"
           bash scripts/ci/retry.sh cargo install cargo-expand --version 1.0.95 --locked
       - name: Generate bridge once
-        if: steps.bridge-cache.outputs.cache-hit != 'true'
         run: |
           source "$HOME/.cargo/env"
           export LIBCLANG_PATH="$(llvm-config --libdir)"
@@ -177,6 +173,7 @@ jobs:
             flutter/lib/generated_bridge.freezed.dart
             flutter/macos/Runner/bridge_generated.h
             flutter/ios/Runner/bridge_generated.h
+            flutter/bridge.sha256
 
   build:
     name: ${{ matrix.platform }} / ${{ matrix.arch }}${{ matrix.win32 && ' + x86' || '' }} (${{ matrix.arch == 'x86' && 'cliente' || 'cliente + suporte' }})
@@ -186,6 +183,8 @@ jobs:
     permissions:
       contents: write
       actions: read
+      # Keeps the Linux build images in ghcr.io, outside the 10 GB of the Actions cache.
+      packages: write
     env:
       ANDROID_SIGNING_KEY: ${{ matrix.platform == 'android' && secrets.ANDROID_SIGNING_KEY || '' }}
       ANDROID_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_ALIAS || '' }}
@@ -194,6 +193,9 @@ jobs:
       BGDESK_REQUIRE_BRIDGE: '1'
       BGDESK_VERSION: ${{ needs.preflight.outputs.version }}
       BGDESK_CHECKPOINT_ORIGIN: ${{ github.sha }}
+      # macOS arm64 runners have 3 cores and 7 GB.
+      CARGO_BUILD_JOBS: ${{ matrix.platform == 'macos' && matrix.arch == 'aarch64' && '3' || '4' }}
+      BGDESK_DOCKER_TARGET_DIR: ${{ matrix.platform == 'linux' && format('{0}/target', github.workspace) || '' }}
       # Sciter's pinned x86 branch retains a feature attribute, requiring nightly.
       RUSTUP_TOOLCHAIN: ${{ matrix.arch == 'x86' && 'nightly-2026-09-01' || '1.98.0' }}
     timeout-minutes: 360
@@ -222,8 +224,8 @@ jobs:
         env:
           BGDESK_CONFIG_ARCHIVE: ${{ secrets.BGDESK_CONFIG_ARCHIVE }}
         run: python scripts/ci/config_archive.py
-      - name: Use the shared Flutter bridge
-        if: matrix.needs_build
+      - name: Use the bridge generated in this run
+        if: matrix.needs_build && needs.bridges.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: flutter-bridge
@@ -247,17 +249,33 @@ jobs:
           arch: x86
           source-run: ${{ matrix.win32_reuse_run }}
           source-commit: ${{ matrix.win32_reuse_commit }}
-      - name: Install Rust
-        if: matrix.needs_build && (runner.os != 'Linux')
-        run: |
-          bash scripts/ci/retry.sh rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
-          if [[ '${{ matrix.arch }}' == x86 ]]; then
-            bash scripts/ci/retry.sh rustup target add --toolchain "$RUSTUP_TOOLCHAIN" i686-pc-windows-msvc
-          fi
-          rustup default "$RUSTUP_TOOLCHAIN"
-      - name: Cache native dependencies
-        if: matrix.needs_build && (runner.os != 'Linux')
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      # Third-party crates only, compiled by an earlier release. The version of BGDesk is not in the
+      # key: a new release compiles BGDesk's own crates and links them. The native libraries are in the
+      # key because some crates carry a copy of them.
+      - name: Restore compiled Rust dependencies
+        id: rust-deps
+        if: matrix.needs_build
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: target
+          key: rust-deps-v1-${{ matrix.platform }}-${{ matrix.arch }}-${{ env.RUST_VERSION }}-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', format('docker/build-{0}-{1}.dockerfile', matrix.platform, matrix.arch)) }}-${{ needs.preflight.outputs.rust_deps }}
+          restore-keys: |
+            rust-deps-v1-${{ matrix.platform }}-${{ matrix.arch }}-${{ env.RUST_VERSION }}-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', format('docker/build-{0}-{1}.dockerfile', matrix.platform, matrix.arch)) }}-
+      - name: Restore compiled native libraries
+        id: vcpkg
+        if: matrix.needs_build && matrix.platform != 'linux'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cache/vcpkg/archives
+            ~/AppData/Local/vcpkg/archives
+          key: vcpkg-v3-${{ matrix.platform }}-${{ matrix.arch }}-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            vcpkg-v3-${{ matrix.platform }}-${{ matrix.arch }}-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**') }}-
+      # Written by the releases up to 1.5.3-9. Remove once vcpkg-v3 exists for both Macs.
+      - name: Import native libraries from the previous cache
+        if: matrix.needs_build && matrix.platform == 'macos' && steps.vcpkg.outputs.cache-matched-key == ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.bin/vcpkg
@@ -267,12 +285,23 @@ jobs:
             .tools/flutter-bridge-tools
             .tools/sciter-win32
           key: native-v2-${{ runner.os }}-${{ matrix.arch }}-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'scripts/flutter-stable-version') }}
+      - name: List native libraries
+        id: vcpkg-before
+        if: matrix.needs_build && matrix.platform != 'linux'
+        run: echo "list=$(bash scripts/ci/list-vcpkg-archives.sh)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust
+        if: matrix.needs_build && (runner.os != 'Linux')
+        run: |
+          bash scripts/ci/retry.sh rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt
+          if [[ '${{ matrix.arch }}' == x86 ]]; then
+            bash scripts/ci/retry.sh rustup target add --toolchain "$RUSTUP_TOOLCHAIN" i686-pc-windows-msvc
+          fi
+          rustup default "$RUSTUP_TOOLCHAIN"
       - name: macOS prerequisites
         if: matrix.needs_build && (runner.os == 'macOS')
         run: |
           bash scripts/ci/retry.sh brew install nasm autoconf automake libtool pkg-config
           bash scripts/ci/retry.sh python -m pip install brotli
-          bash scripts/ci/retry.sh cargo install cargo-expand --version 1.0.95 --locked
       - name: Prepare temporary macOS certificate
         if: matrix.needs_build && (runner.os == 'macOS')
         env:
@@ -302,7 +331,6 @@ jobs:
         with:
           flutter-version: ${{ needs.preflight.outputs.flutter_version }}
           channel: stable
-          cache: true
       - name: Windows prerequisites
         if: matrix.needs_build && (runner.os == 'Windows')
         shell: bash
@@ -335,7 +363,6 @@ jobs:
           export VCPKG_ROOT="$HOME/.bin/vcpkg"
           export BGDESK_LLVM_ROOT="$(cygpath -u "$RUNNER_TEMP")/bgdesk-llvm"
           export LIBCLANG_PATH="$BGDESK_LLVM_ROOT/bin"
-          bash scripts/ci/retry.sh cargo install cargo-expand --version 1.0.95 --locked
           export FLUTTER_VERSION="$(sed '/^#/d; /^$/d' scripts/flutter-stable-version | tail -1)"
           bash scripts/setup-windows-build.sh --skip-vs
           bash .github/patches/apply_flutter_3.44_source_patches.sh
@@ -351,24 +378,43 @@ jobs:
       - name: Set up Android toolchain and validate release signing
         if: matrix.needs_build && matrix.platform == 'android'
         run: bash scripts/ci/setup-android.sh
-      - name: Cache Android native dependencies
-        id: android-cache
+      - name: Cache Gradle downloads
         if: matrix.needs_build && matrix.platform == 'android'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
-            ~/.cache/vcpkg/archives
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-native-v2-${{ runner.os }}-r28c-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'flutter/android/**/*.gradle', 'flutter/android/gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            android-native-v2-${{ runner.os }}-r28c-${{ env.VCPKG_COMMIT_ID }}-${{ hashFiles('vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**', 'flutter/android/**/*.gradle', 'flutter/android/gradle/wrapper/gradle-wrapper.properties') }}-
-      - name: Set up Linux image cache
+          key: gradle-v1-${{ hashFiles('flutter/pubspec.yaml', 'flutter/android/**/*.gradle', 'flutter/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-v1-
+      - name: Fetch Rust sources
+        if: matrix.needs_build && matrix.platform != 'linux'
+        run: |
+          bash scripts/ci/retry.sh cargo fetch --locked
+          python scripts/ci/rust_cache.py --age-sources
+      # The image holds the toolchains and the native libraries. Its tag comes from the files that
+      # define it, so an unchanged environment is downloaded instead of built.
+      - name: Download Linux environment
+        id: linux-registry
         if: matrix.needs_build && matrix.platform == 'linux'
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}/build-linux-${{ matrix.arch }}:${{ hashFiles(format('docker/build-linux-{0}.dockerfile', matrix.arch), 'vcpkg.json', 'res/vcpkg/**', 'res/vcpkg-triplets/**') }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "$GH_TOKEN" | docker login ghcr.io -u '${{ github.actor }}' --password-stdin
+          if bash scripts/ci/retry.sh docker pull --quiet "$IMAGE"; then
+            docker tag "$IMAGE" 'bgdesk-build-${{ matrix.arch }}:latest'
+            echo 'found=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'found=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Set up Linux image cache
+        if: matrix.needs_build && matrix.platform == 'linux' && steps.linux-registry.outputs.found != 'true'
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Build Linux environment
         id: linux-image
-        if: matrix.needs_build && matrix.platform == 'linux'
+        if: matrix.needs_build && matrix.platform == 'linux' && steps.linux-registry.outputs.found != 'true'
         # The image downloads toolchains and packages; a network failure gets two more attempts.
         continue-on-error: true
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -378,10 +424,9 @@ jobs:
           tags: bgdesk-build-${{ matrix.arch }}:latest
           load: true
           cache-from: type=gha,scope=linux-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=linux-${{ matrix.arch }}
       - name: Retry Linux environment (attempt 2)
         id: linux-image-2
-        if: matrix.needs_build && matrix.platform == 'linux' && steps.linux-image.outcome == 'failure'
+        if: matrix.needs_build && matrix.platform == 'linux' && steps.linux-registry.outputs.found != 'true' && steps.linux-image.outcome == 'failure'
         continue-on-error: true
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
@@ -390,9 +435,8 @@ jobs:
           tags: bgdesk-build-${{ matrix.arch }}:latest
           load: true
           cache-from: type=gha,scope=linux-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=linux-${{ matrix.arch }}
       - name: Retry Linux environment (attempt 3)
-        if: matrix.needs_build && matrix.platform == 'linux' && steps.linux-image.outcome == 'failure' && steps.linux-image-2.outcome == 'failure'
+        if: matrix.needs_build && matrix.platform == 'linux' && steps.linux-registry.outputs.found != 'true' && steps.linux-image.outcome == 'failure' && steps.linux-image-2.outcome == 'failure'
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
@@ -400,7 +444,15 @@ jobs:
           tags: bgdesk-build-${{ matrix.arch }}:latest
           load: true
           cache-from: type=gha,scope=linux-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=linux-${{ matrix.arch }}
+      - name: Keep the Linux environment for the next releases
+        if: matrix.needs_build && matrix.platform == 'linux' && steps.linux-registry.outputs.found != 'true'
+        # Not needed by this build; the next one would build the image again.
+        continue-on-error: true
+        env:
+          IMAGE: ${{ steps.linux-registry.outputs.image }}
+        run: |
+          docker tag 'bgdesk-build-${{ matrix.arch }}:latest' "$IMAGE"
+          bash scripts/ci/retry.sh docker push --quiet "$IMAGE"
       - name: Build, sign, and save cliente
         if: matrix.reuse_run == ''
         uses: ./.github/actions/build-edition
@@ -432,15 +484,33 @@ jobs:
       - name: Build, sign, and save Win32 on the same Windows runner
         if: runner.os == 'Windows' && matrix.win32 && matrix.win32_reuse_run == ''
         uses: ./.github/actions/build-windows-x86-pair
-      - name: Preserve Android dependency caches even after packaging failure
-        if: always() && matrix.needs_build && matrix.platform == 'android' && steps.android-cache.outcome == 'success'
+      - name: Keep only third-party crates
+        id: rust-prune
+        # Only a complete set is saved: the key is never written again.
+        if: matrix.needs_build && matrix.reuse_run == '' && !(matrix.win32 && matrix.win32_reuse_run != '') && steps.rust-deps.outputs.cache-hit != 'true'
+        run: |
+          if [[ "$RUNNER_OS" == Linux && -d target ]]; then sudo chown -R "$(id -u):$(id -g)" target; fi
+          python scripts/ci/rust_cache.py --prune target
+      - name: Save compiled Rust dependencies
+        if: steps.rust-prune.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: target
+          key: ${{ steps.rust-deps.outputs.cache-primary-key }}
+      - name: Compare native libraries
+        id: vcpkg-after
+        if: always() && steps.vcpkg-before.outcome == 'success'
+        run: |
+          list="$(bash scripts/ci/list-vcpkg-archives.sh)"
+          [[ "$list" == '${{ steps.vcpkg-before.outputs.list }}' && -n '${{ steps.vcpkg.outputs.cache-matched-key }}' ]] || echo 'changed=true' >> "$GITHUB_OUTPUT"
+      - name: Save compiled native libraries even after a later failure
+        if: always() && steps.vcpkg-after.outputs.changed == 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             ~/.cache/vcpkg/archives
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ steps.android-cache.outputs.cache-primary-key }}
+            ~/AppData/Local/vcpkg/archives
+          key: ${{ steps.vcpkg.outputs.cache-primary-key }}
       - name: Remove temporary Android signing files
         if: always() && matrix.platform == 'android'
         run: |

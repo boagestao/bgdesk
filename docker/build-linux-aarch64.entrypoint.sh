@@ -105,18 +105,15 @@ ensure_bridge() {
     log "usando bridge compartilhado — sem regenerar"
     return
   fi
-  if [[ "${BUILD_BRIDGES}" != "1" \
-      && -f flutter/lib/generated_bridge.dart \
-      && -f flutter/lib/generated_bridge.freezed.dart \
-      && -f src/bridge_generated.rs ]]; then
-    log "bridge já existe — pulando geração (use --build-bridges para recriar)"
+  if [[ "${BUILD_BRIDGES}" != "1" ]] && python3 scripts/ci/bridge.py --check; then
+    log "bridge versionado em dia — sem regenerar"
     return
   fi
 
   if [[ "${BUILD_BRIDGES}" == "1" ]]; then
     log "--build-bridges: regenerando flutter-rust-bridge..."
   else
-    log "bridge ausente — gerando flutter-rust-bridge artifacts..."
+    log "bridge desatualizado — gerando flutter-rust-bridge artifacts..."
   fi
   pushd flutter >/dev/null
   retry flutter-elinux pub get
@@ -127,6 +124,7 @@ ensure_bridge() {
     --dart-output ./flutter/lib/generated_bridge.dart \
     --c-output ./flutter/macos/Runner/bridge_generated.h
   cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+  python3 scripts/ci/bridge.py --stamp
 }
 
 build_rust() {
@@ -152,8 +150,8 @@ build_rust() {
   else
     log "building Rust library (cold cache; próximo build será incremental)..."
   fi
-  # Single job avoids OOM on Docker Desktop/Colima with limited RAM.
-  cargo build --locked --lib --jobs 1 \
+  # One job by default avoids OOM on Docker Desktop/Colima with limited RAM.
+  cargo build --locked --lib --jobs "${CARGO_BUILD_JOBS:-1}" \
     --features "${features}" \
     --release
   bash ./scripts/rename-linux-artifacts.sh
@@ -313,6 +311,10 @@ clean_for_force_rebuild
 ensure_aarch64_pubspec_compat
 ensure_dialog_compat
 ensure_bridge
+if [[ "${BGDESK_REUSE_RUST_DEPS:-0}" == 1 ]]; then
+  retry cargo fetch --locked
+  python3 scripts/ci/rust_cache.py --age-sources
+fi
 build_rust
 build_deb
 build_rpm

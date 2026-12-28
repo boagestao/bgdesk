@@ -7,7 +7,7 @@ import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/common/widgets/peer_thumbnail.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Widget _card(ImageProvider thumbnail, {String note = ''}) => MaterialApp(
+Widget _card(ImageProvider? thumbnail, {String note = ''}) => MaterialApp(
       home: Center(
         child: SizedBox(
           width: 220,
@@ -15,8 +15,8 @@ Widget _card(ImageProvider thumbnail, {String note = ''}) => MaterialApp(
           child: Material(
             child: PeerThumbnailCard(
               thumbnail: thumbnail,
-              fallbackColor: Colors.teal,
-              platformIcon: const Icon(Icons.desktop_windows),
+              color: Colors.teal,
+              platformIcon: (size) => Icon(Icons.desktop_windows, size: size),
               online: const PeerOnlineDot(color: Colors.green),
               title: '1 926 111 962',
               name: 'maria@um-computador-com-um-nome-muito-comprido',
@@ -101,6 +101,27 @@ void main() {
     }
   });
 
+  testWidgets('a tile looks the same with and without a wallpaper',
+      (tester) async {
+    final finders = [
+      find.byType(PeerOnlineDot),
+      find.byIcon(Icons.desktop_windows).last,
+      find.text('1 926 111 962'),
+      find.textContaining('maria@'),
+    ];
+    await tester.pumpWidget(
+        _card(PeerThumbnail(File('missing/2.jpg'), DateTime(2026))));
+    final withWallpaper = finders.map(tester.getRect).toList();
+    await tester.pumpWidget(_card(null));
+    expect(finders.map(tester.getRect).toList(), withWallpaper);
+    // The platform takes the place of the wallpaper, clear of the panel.
+    expect(find.byType(Image), findsNothing);
+    final platform = tester.getRect(find.byIcon(Icons.desktop_windows).first);
+    expect(platform.width, 56);
+    expect(platform.bottom, lessThan(withWallpaper[1].top));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('an unreadable wallpaper still shows the peer', (tester) async {
     await tester.pumpWidget(
         _card(PeerThumbnail(File('missing/1.jpg'), DateTime(2026))));
@@ -109,6 +130,7 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.text('1 926 111 962'), findsOneWidget);
+    expect(find.byIcon(Icons.desktop_windows), findsNWidgets(2));
   });
 
   testWidgets('the menu button has no background over the wallpaper',

@@ -71,9 +71,13 @@ mod host {
                 .with_guessed_format()?
                 .decode()?
         };
-        let image = image.thumbnail(MAX_SIDE, MAX_SIDE).to_rgb8();
+        encode_jpeg(&image.thumbnail(MAX_SIDE, MAX_SIDE).to_rgb8())
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    fn encode_jpeg(image: &image::RgbImage) -> ResultType<Vec<u8>> {
         let mut jpeg = Vec::new();
-        JpegEncoder::new_with_quality(&mut jpeg, 75).encode_image(&image)?;
+        JpegEncoder::new_with_quality(&mut jpeg, 75).encode_image(image)?;
         Ok(jpeg)
     }
 
@@ -90,21 +94,54 @@ mod host {
     #[cfg(target_os = "linux")]
     mod platform {
         use super::*;
-        use hbb_common::anyhow::anyhow;
-        use std::path::PathBuf;
+        use gtk::gdk_pixbuf::Pixbuf;
+        use hbb_common::{anyhow::anyhow, log};
+        use std::path::{Path, PathBuf};
 
         pub type Source = PathBuf;
 
         pub fn load() -> ResultType<Source> {
-            let path = wallpaper::get().map_err(|e| anyhow!(e.to_string()))?;
-            if path.is_empty() {
-                bail!("no wallpaper");
-            }
-            Ok(path.into())
+            crate::platform::linux_wallpaper::path()
         }
 
         pub fn into_jpeg(path: Source) -> ResultType<Vec<u8>> {
-            to_jpeg(&read_image(&path)?)
+            let image = read_image(&path)?;
+            to_jpeg(&image).or_else(|e| {
+                log::debug!("Decoding the wallpaper with GdkPixbuf: {}", e);
+                pixbuf_to_jpeg(&path)
+            })
+        }
+
+        // The default wallpapers of GNOME and XFCE are JPEG XL and SVG. The desktops install the
+        // GdkPixbuf loaders for the formats they use.
+        fn pixbuf_to_jpeg(path: &Path) -> ResultType<Vec<u8>> {
+            let side = MAX_SIDE as i32;
+            let pixbuf = Pixbuf::from_file_at_scale(path, side, side, true)?;
+            let (width, height) = (pixbuf.width() as u32, pixbuf.height() as u32);
+            let channels = pixbuf.n_channels() as usize;
+            let bytes = pixbuf.read_pixel_bytes();
+            let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+            for row in bytes.chunks(pixbuf.rowstride() as usize) {
+                for pixel in row.chunks_exact(channels).take(width as usize) {
+                    rgb.extend_from_slice(&pixel[..3]);
+                }
+            }
+            let image = image::RgbImage::from_raw(width, height, rgb)
+                .ok_or_else(|| anyhow!("unexpected pixbuf layout"))?;
+            encode_jpeg(&image)
+        }
+
+        #[test]
+        fn decodes_other_formats_with_gdk_pixbuf() {
+            let path = std::env::temp_dir().join("bgdesk-wallpaper-test.bmp");
+            let image = image::RgbImage::from_pixel(961, 541, image::Rgb([200, 30, 10]));
+            image.save(&path).unwrap();
+            let jpeg = pixbuf_to_jpeg(&path).unwrap();
+            std::fs::remove_file(&path).ok();
+            let image = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+            assert_eq!(image.width(), 480);
+            let pixel = image.get_pixel(479, image.height() - 1);
+            assert!(pixel[0] > 180 && pixel[1] < 60 && pixel[2] < 40);
         }
     }
 
@@ -360,7 +397,10 @@ mod host {
                 )?;
                 let yes = CFBoolean::true_value().as_CFType();
                 let options = CFDictionary::from_CFType_pairs(&[
-                    (key(kCGImageSourceCreateThumbnailFromImageAlways), yes.clone()),
+                    (
+                        key(kCGImageSourceCreateThumbnailFromImageAlways),
+                        yes.clone(),
+                    ),
                     (key(kCGImageSourceCreateThumbnailWithTransform), yes),
                     (
                         key(kCGImageSourceThumbnailMaxPixelSize),
@@ -375,7 +415,10 @@ mod host {
                     ),
                     "CGImageSourceCreateThumbnailAtIndex",
                 )?;
-                let data = owned(CFDataCreateMutable(std::ptr::null(), 0), "CFDataCreateMutable")?;
+                let data = owned(
+                    CFDataCreateMutable(std::ptr::null(), 0),
+                    "CFDataCreateMutable",
+                )?;
                 let destination = owned(
                     CGImageDestinationCreateWithData(
                         data.as_CFTypeRef() as _,
@@ -410,7 +453,9 @@ mod host {
             assert!(protected("/Users/maria/Downloads/a.jpg"));
             assert!(protected("/Volumes/usb/a.jpg"));
             assert!(!protected("/Users/maria/Pictures/a.jpg"));
-            assert!(!protected("/System/Library/CoreServices/DefaultDesktop.heic"));
+            assert!(!protected(
+                "/System/Library/CoreServices/DefaultDesktop.heic"
+            ));
         }
     }
 }

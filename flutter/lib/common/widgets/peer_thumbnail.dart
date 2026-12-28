@@ -31,7 +31,7 @@ class PeerThumbnail extends FileImage {
 /// Distance of the online state and the platform icon from the edges of the tile.
 const _margin = 12.0;
 
-/// Online state shown on the wallpaper; the outline separates it from any color behind it.
+/// Online state of a big tile; the outline separates it from any color behind it.
 class PeerOnlineDot extends StatelessWidget {
   static const size = 12.0;
   final Color color;
@@ -50,12 +50,12 @@ class PeerOnlineDot extends StatelessWidget {
       );
 }
 
-/// Content of a big tile whose peer has a [PeerThumbnail]: the wallpaper fills the tile and the
-/// peer is identified on top of it.
+/// Content of a big tile: the wallpaper of the peer, or its color and platform until it sends one,
+/// fills the tile. The peer is identified on top of it, always in the same places.
 class PeerThumbnailCard extends StatelessWidget {
-  final ImageProvider thumbnail;
-  final Color fallbackColor;
-  final Widget platformIcon;
+  final ImageProvider? thumbnail;
+  final Color color;
+  final Widget Function(double size) platformIcon;
   final Widget online;
   final String title;
   final String name;
@@ -65,7 +65,7 @@ class PeerThumbnailCard extends StatelessWidget {
   const PeerThumbnailCard({
     super.key,
     required this.thumbnail,
-    required this.fallbackColor,
+    required this.color,
     required this.platformIcon,
     required this.online,
     required this.title,
@@ -76,17 +76,30 @@ class PeerThumbnailCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final thumbnail = this.thumbnail;
+    final placeholder = ColoredBox(
+      color: color,
+      child: Align(
+        // The middle of what the panel leaves visible.
+        alignment: const Alignment(0, -0.5),
+        child: ExcludeSemantics(child: platformIcon(56)),
+      ),
+    );
     return Stack(
       fit: StackFit.expand,
       children: [
-        ColoredBox(color: fallbackColor),
-        Image(
-          image: thumbnail,
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          excludeFromSemantics: true,
-          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-        ),
+        if (thumbnail == null)
+          placeholder
+        else ...[
+          ColoredBox(color: color),
+          Image(
+            image: thumbnail,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            excludeFromSemantics: true,
+            errorBuilder: (_, __, ___) => placeholder,
+          ),
+        ],
         Positioned(top: _margin, left: _margin, child: online),
         Positioned(
           left: 0,
@@ -98,7 +111,7 @@ class PeerThumbnailCard extends StatelessWidget {
             color: const Color(0xBF000000),
             child: Row(
               children: [
-                platformIcon,
+                platformIcon(24),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Column(

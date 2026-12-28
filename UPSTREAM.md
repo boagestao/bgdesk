@@ -67,6 +67,9 @@ Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
   em `Misc.bgdesk_wallpaper_thumbnail` (campo 1000 do `message.proto`). O suporte valida tamanho e
   dimensões e grava `peers/<id>.jpg` ao lado do `.toml`. Preserve o número do campo, a leitura
   antes do `WallPaperRemover` e, no Windows, a leitura com o token do usuário (o serviço é SYSTEM).
+  No Linux, `src/platform/linux_wallpaper.rs` procura o programa que desenha o fundo e usa o
+  ambiente dele: o servidor instalado não recebe `XDG_CURRENT_DESKTOP`, então a crate `wallpaper`
+  não serve ali. JPEG XL e SVG (padrões do GNOME e do XFCE) são decodificados pelo GdkPixbuf.
 - Removidos novamente: READMEs/CONTRIBUTING traduzidos, `GEMINI.md`, template de PR e
   `pr-evidence-check.yml` do upstream, `pubspec.lock` e o patch duplicado do mfx-dispatch.
 
@@ -104,7 +107,7 @@ conflitos mantendo as personalizações acima e atualize o manifesto.
 `scripts/update-rustdesk.sh` é um auxiliar de cópia e relatório; seus avisos de
 merge manual devem ser resolvidos antes de finalizar uma atualização.
 O script de branding preserva versões. A base upstream é 1.5.3, enquanto a
-revisão do aplicativo é 1.5.3-9 (Flutter 1.5.3-9+80); não redefinir a revisão
+versão do aplicativo é 1.5.4 (Flutter 1.5.4+81), por instrução do usuário; não redefinir a revisão
 nem os locks ao reaplicar branding. A primeira migração é manual.
 
 ## Atualizador assinado
@@ -146,8 +149,9 @@ cd flutter
 flutter test --platform chrome test/floating_mouse_hold_test.dart
 ```
 
-Regere a ponte após mudanças em `src/flutter_ffi.rs` com
-`bash scripts/generate-bridge.sh` antes de compilar ou testar o Flutter.
+A ponte é versionada. Regere com `bash scripts/generate-bridge.sh` quando
+`python3 scripts/ci/bridge.py --check` falhar e envie os arquivos gerados com
+`flutter/bridge.sha256` no mesmo commit. Em conflito de merge na ponte, não edite à mão: regere.
 
 Validação da integração 1.5.3 em macOS arm64: `cargo check --release` das
 edições padrão e `incoming-only`, ponte regenerada, 30 testes de configuração do

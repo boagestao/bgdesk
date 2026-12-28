@@ -118,4 +118,5 @@ log "gerando generated_bridge.freezed.dart com Flutter $FLUTTER_BRIDGE_VERSION..
   flutter pub run build_runner build --delete-conflicting-outputs
 )
 
-log "bridge gerado com sucesso"
+python3 "$ROOT/scripts/ci/bridge.py" --stamp
+log "bridge gerado com sucesso; versione os arquivos gerados e flutter/bridge.sha256"
