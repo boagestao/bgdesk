@@ -29,7 +29,7 @@ aplicativo, pubspec e o SDK Flutter do app não o invalidam.
 | Crates de terceiros compiladas (`rust-deps-v1`) | cache do Actions | dependências ou features do Cargo, versão do Rust, bibliotecas nativas, Dockerfile |
 | Bibliotecas nativas: FFmpeg, libvpx etc. (`vcpkg-v3`) | cache do Actions | `vcpkg.json`, `res/vcpkg*` ou o commit do vcpkg |
 | Imagens Linux, com ferramentas e bibliotecas nativas | `ghcr.io/boagestao/bgdesk/build-linux-*` | Dockerfile, `vcpkg.json` ou `res/vcpkg*` |
-| Downloads do Gradle (`gradle-v1`) | cache do Actions | arquivos Gradle ou `pubspec.yaml` |
+| Downloads do Gradle (`gradle-v1`) | cache do Actions | arquivos Gradle |
 
 A versão do BGDesk não entra em nenhuma dessas chaves. Uma versão nova compila somente
 as crates do próprio BGDesk, o Flutter e os pacotes. `scripts/ci/rust_cache.py --prune`

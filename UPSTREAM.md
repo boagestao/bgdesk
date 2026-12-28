@@ -62,6 +62,11 @@ Os recursos BGDesk prevalecem sobre o upstream. Pontos resolvidos manualmente:
   `libs/hbb_common/protos/rendezvous.proto`). O app mostra uma notificação por sessão
   (`warn_if_peer_outdated`, chave `bgdesk-peer-outdated-tip`). Preserve esses campos e o
   `rerun-if-changed` do proto no `build.rs` do `hbb_common`.
+- Telas compartilhadas pelo navegador (bgdesk.com/tela) não são registradas: o hbbs reserva a elas
+  os IDs de nove dígitos iniciados por 9, novos a cada vez. `is_ephemeral_id` (`config.rs`) os deixa
+  fora de `PeerConfig` (recentes, favoritos, autocompletar) e do último ID; as preferências valem só
+  durante a sessão, em `LoginConfigHandler::load_config`. Não decida pelo ícone: a página informa o
+  sistema real, como "Windows".
 - Miniatura do wallpaper no card do cliente (`src/wallpaper_thumbnail.rs`): 15 s após
   autorizar uma sessão remota, o host gera um JPEG de até 480 px em uma thread separada e o envia
   em `Misc.bgdesk_wallpaper_thumbnail` (campo 1000 do `message.proto`). O suporte valida tamanho e
@@ -107,7 +112,7 @@ conflitos mantendo as personalizações acima e atualize o manifesto.
 `scripts/update-rustdesk.sh` é um auxiliar de cópia e relatório; seus avisos de
 merge manual devem ser resolvidos antes de finalizar uma atualização.
 O script de branding preserva versões. A base upstream é 1.5.3, enquanto a
-versão do aplicativo é 1.5.4 (Flutter 1.5.4+81), por instrução do usuário; não redefinir a revisão
+versão do aplicativo é 1.5.4-1 (Flutter 1.5.4-1+82), por instrução do usuário; não redefinir a revisão
 nem os locks ao reaplicar branding. A primeira migração é manual.
 
 ## Atualizador assinado

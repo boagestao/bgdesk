@@ -3075,6 +3075,10 @@ impl LoginConfigHandler {
     /// Load [`PeerConfig`].
     pub fn load_config(&self) -> PeerConfig {
         debug_assert!(self.id.len() > 0);
+        if config::is_ephemeral_id(&self.id) {
+            // Never stored: this session is the only place that has its settings.
+            return self.config.clone();
+        }
         PeerConfig::load(&self.id)
     }
 

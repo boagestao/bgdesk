@@ -1814,6 +1814,13 @@ impl Config {
 const PEERS: &str = "peers";
 static PEER_CONFIG_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
+/// BGDesk: ID of a screen shared from the browser (bgdesk.com/tela). The page draws a new one
+/// each time, so nothing about it is worth remembering. hbbs reserves these IDs, nine digits
+/// starting with 9, for the page: `get_auto_id` never generates one.
+pub fn is_ephemeral_id(id: &str) -> bool {
+    id.len() == 9 && id.starts_with('9') && id.bytes().all(|c| c.is_ascii_digit())
+}
+
 impl PeerConfig {
     pub fn load(id: &str) -> PeerConfig {
         let _lock = CONFIG.read().unwrap();
@@ -1858,6 +1865,9 @@ impl PeerConfig {
     }
 
     fn store_(&self, id: &str) {
+        if is_ephemeral_id(id) {
+            return;
+        }
         let mut config = self.clone();
         config.password =
             encrypt_vec_or_original(&config.password, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN);
@@ -1994,6 +2004,10 @@ impl PeerConfig {
                     (id_decoded_string, p)
                 })
                 .filter(|(id, _)| {
+                    // Stored by a version that still remembered them.
+                    if is_ephemeral_id(id) {
+                        return false;
+                    }
                     let Some(filters) = id_filters else {
                         return true;
                     };
@@ -2348,6 +2362,9 @@ impl LocalConfig {
     }
 
     pub fn set_remote_id(remote_id: &str) {
+        if is_ephemeral_id(remote_id) {
+            return;
+        }
         let mut config = LOCAL_CONFIG.write().unwrap();
         if remote_id == config.remote_id {
             return;
@@ -3787,6 +3804,38 @@ mod tests {
                 ..Default::default()
             })
         );
+    }
+
+    #[test]
+    fn ephemeral_browser_peers_are_not_remembered() {
+        for id in ["900000000", "912345678", "999999999"] {
+            assert!(is_ephemeral_id(id));
+        }
+        for id in [
+            "",
+            "9",
+            "536870911",
+            "91234567",
+            "9123456789",
+            "1912345678",
+            "91234567a",
+            "belizario",
+            "912345678@example.com",
+        ] {
+            assert!(!is_ephemeral_id(id), "{}", id);
+        }
+
+        let mut config = PeerConfig::default();
+        config.info.platform = "Windows".to_owned();
+        let id = "987654321";
+        config.store(id);
+        assert!(!PeerConfig::exists(id));
+
+        // A file left by an older version stays out of the lists.
+        store_path(PeerConfig::path(id), &config).unwrap();
+        let listed = PeerConfig::peers(Some(vec![id.to_owned()]));
+        PeerConfig::remove(id);
+        assert!(listed.is_empty());
     }
 
     #[test]
