@@ -186,16 +186,22 @@ uma versão superior à compilada. Ele copia o pacote para uma pasta root privad
 e confere tamanho e SHA-256 dessa cópia antes de chamar o gerenciador. Os comandos
 usam argumentos separados, sem shell e sem desabilitar verificações de pacotes.
 
-A instalação é recusada enquanto houver sessões ativas ou seu estado não puder
-ser confirmado por IPC. O helper é iniciado com o subcomando `linux-update`,
-sem `--`, para sobreviver aos hooks que param processos `bgdesk --...` durante
+Como no Windows e no macOS, sessões abertas não impedem a atualização pedida no
+aplicativo. Nada é encerrado antes da autorização e da validação do pacote; a
+reinicialização do serviço feita pelo pacote encerra então as conexões recebidas.
+A checagem de sessões continua valendo para as atualizações silenciosas.
+
+O helper é iniciado com o subcomando `linux-update`, sem `--`, para sobreviver aos hooks que param processos `bgdesk --...` durante
 a atualização do serviço. O código de saída do instalador e a versão retornada
 pelo aplicativo instalado são conferidos antes de informar sucesso.
 
 Cancelar a autorização encerra a tentativa sem instalar. Erros de detecção,
 integridade, autorização ou instalação mostram uma mensagem traduzida orientando
 o download manual, com **Abrir o website** apontando para `https://bgdesk.com`.
-Depois do sucesso, uma mensagem pede para reiniciar o BGDesk e usar a nova versão.
+Depois do sucesso, o aplicativo espera o serviço voltar, encerra as sessões que
+ele mesmo abriu, fecha e reabre já na nova versão. A espera evita que a janela nova
+hospede o backend e seja fechada pelo `--server` que chega depois. A mensagem que
+pede para reiniciar o BGDesk só aparece se a reabertura não puder ser preparada.
 
 Este fluxo é interativo: é iniciado no aplicativo e usa autorização do usuário.
 O Linux não instala silenciosamente pelo serviço nem habilita uma política
@@ -206,7 +212,13 @@ cada formato, confirmar o diálogo Polkit, testar cancelamento/negação e ausê
 do agente, sessão ativa, pacote alterado, AppImage sem permissão e reinício do
 serviço. Os testes de componentes não substituem essa validação gráfica.
 
-Verificação local desta implementação: 154 testes Flutter passaram (um caso de
+Verificação da 1.5.4-1 em contêineres com systemd, Polkit e X11 (Debian/DEB e
+Arch): uma build identificada como 1.5.3-9 atualizou para a 1.5.4 publicada com uma
+conexão TCP aberta no `--server`. Cancelar a senha (Debian) não encerrou nada; com
+a senha, a conexão caiu, o pacote foi instalado e a janela reabriu na versão nova.
+Não foram testados desse modo o RPM, o AppImage nem uma sessão remota autenticada.
+
+Verificação local da implementação inicial: 154 testes Flutter passaram (um caso de
 navegador pulado), e a análise dos arquivos Flutter alterados não encontrou erros
 nem avisos, somente sete informações de depreciação já existentes. Os testes
 Rust passaram em macOS nas duas edições (42 por edição), incluindo assinatura

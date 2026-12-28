@@ -9,10 +9,14 @@ use hbb_common::{
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 
 // Without `--`: package service hooks use pkill -f 'bgdesk --'. The updater
@@ -21,6 +25,7 @@ pub(crate) const HELPER_COMMAND: &str = "linux-update";
 const INSTALLED_EXE: &str = "/usr/share/bgdesk/bgdesk";
 const PKEXEC: &str = "/usr/bin/pkexec";
 const MAX_FEED_BYTES: u64 = 1024 * 1024;
+const SERVICE_RESTART_TIMEOUT: Duration = Duration::from_secs(20);
 static APPLY_LOCK: Mutex<()> = Mutex::new(());
 static DOWNLOAD_DIRECTORY: Mutex<Option<PrivateDirectory>> = Mutex::new(None);
 
@@ -301,7 +306,7 @@ fn replace_appimage(
         bail!("The AppImage changed while preparing its update");
     }
     fs::rename(&replacement, target)?;
-    // The running process retains its old inode; the next launch uses the new file.
+    // The running process retains its old inode; the relaunch uses the new file.
     Ok(())
 }
 
@@ -314,7 +319,21 @@ fn pkexec_outcome(code: Option<i32>) -> ResultType<UpdateOutcome> {
     }
 }
 
+/// Install the update and reopen the application. `Installed` is only returned
+/// when the application must be restarted by the user.
 pub(crate) fn apply(
+    download: &Path,
+    artifact: &VerifiedUpdateArtifact,
+    signed_feed: &[u8],
+) -> ResultType<UpdateOutcome> {
+    let outcome = install(download, artifact, signed_feed)?;
+    if outcome == UpdateOutcome::Installed {
+        restart_updated_application();
+    }
+    Ok(outcome)
+}
+
+fn install(
     download: &Path,
     artifact: &VerifiedUpdateArtifact,
     signed_feed: &[u8],
@@ -322,7 +341,6 @@ pub(crate) fn apply(
     let _lock = APPLY_LOCK
         .try_lock()
         .map_err(|_| anyhow!("An update is already in progress"))?;
-    ensure_no_active_sessions()?;
     // Re-authenticate even the cached snapshot, selecting the installed format.
     let target = target()?;
     let format = match &target {
@@ -356,6 +374,7 @@ pub(crate) fn apply(
                 .mode(0o600)
                 .open(&feed_path)?
                 .write_all(signed_feed)?;
+            let service_server = service_hosts_user_server();
             // Polkit owns the authentication dialog and credentials. Never fall
             // back to a textual agent or pass passwords through application code.
             let output = Command::new(PKEXEC)
@@ -375,31 +394,97 @@ pub(crate) fn apply(
                     .collect();
                 hbb_common::log::warn!("Linux update helper failed: {}: {}", output.status, detail);
             }
-            pkexec_outcome(output.status.code())
+            let outcome = pkexec_outcome(output.status.code())?;
+            if outcome == UpdateOutcome::Installed
+                && service_server
+                && !wait_for_user_server(SERVICE_RESTART_TIMEOUT)
+            {
+                hbb_common::log::warn!("The BGDesk service did not come back after the update");
+            }
+            Ok(outcome)
         }
     }
 }
 
-fn ensure_no_active_sessions() -> ResultType<()> {
-    if !crate::updater::has_no_active_conns() {
-        bail!("Close active sessions before updating");
-    }
-    hbb_common::tokio::runtime::Runtime::new()?.block_on(async {
-        let mut uids = crate::ipc::running_server_uids_for_current_exe()?;
-        uids.sort_unstable();
-        uids.dedup();
-        for uid in uids {
-            let mut connection = crate::ipc::connect_for_uid(1_000, uid, "").await?;
-            connection
-                .send(&crate::ipc::Data::HasNoActiveConns(None))
-                .await?;
-            match connection.next_timeout(1_000).await? {
-                Some(crate::ipc::Data::HasNoActiveConns(Some(true))) => {}
-                _ => bail!("Active sessions or unknown connection state; update deferred"),
-            }
+/// Whether an installed service keeps a `--server` running for this user. Must be
+/// asked before installing: replacing the package invalidates `current_exe`.
+fn service_hosts_user_server() -> bool {
+    crate::ipc::running_server_uids_for_current_exe()
+        .map_or(false, |uids| uids.contains(&unsafe { libc::geteuid() }))
+}
+
+/// Wait for the restarted service to bring its `--server` back. A GUI opened
+/// before that would host the backend itself, and the late `--server` would then
+/// close that GUI to take over the IPC.
+fn wait_for_user_server(timeout: Duration) -> bool {
+    let Ok(runtime) = hbb_common::tokio::runtime::Runtime::new() else {
+        return false;
+    };
+    let uid = unsafe { libc::geteuid() };
+    let deadline = Instant::now() + timeout;
+    loop {
+        if runtime
+            .block_on(crate::ipc::connect_for_uid(1_000, uid, ""))
+            .is_ok()
+        {
+            return true;
         }
-        Ok(())
-    })
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+fn relaunch_command(pid: u32, program: &Path) -> Command {
+    // `kill -0` only checks that the old GUI still exists. It also succeeds for a
+    // zombie its launcher did not reap, which has already released everything.
+    const RELAUNCH: &str = r#"
+tries=0
+while kill -0 "$1" 2>/dev/null && [ "$tries" -lt 100 ] &&
+    ! grep -qs '^State:[[:space:]]*Z' "/proc/$1/status"; do
+    sleep 0.1
+    tries=$((tries + 1))
+done
+exec "$2"
+"#;
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", RELAUNCH, "bgdesk-relaunch"])
+        .arg(pid.to_string())
+        .arg(program)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // Do not die with the process group of the application being replaced.
+        .process_group(0);
+    // These describe the mount of the AppImage that is about to disappear.
+    for name in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+        command.env_remove(name);
+    }
+    command
+}
+
+/// Replace this GUI with the updated application, as on macOS. Returns only if
+/// the relaunch could not be prepared; the caller then asks for a restart.
+fn restart_updated_application() {
+    let program = std::env::var_os("APPIMAGE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(INSTALLED_EXE));
+    if let Err(error) = relaunch_command(std::process::id(), &program).spawn() {
+        hbb_common::log::error!("Update installed, but BGDesk could not be reopened: {error}");
+        return;
+    }
+    hbb_common::log::info!("Update installed, reopening the application");
+    #[cfg(feature = "flutter")]
+    if crate::flutter::sessions::close_all_sessions() > 0 {
+        // Let the peers receive the close message.
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    *DOWNLOAD_DIRECTORY.lock().unwrap() = None;
+    // `_exit` skips the C++/GTK exit handlers, which can crash while the Flutter
+    // engine threads are still running.
+    unsafe { libc::_exit(0) }
 }
 
 pub(crate) fn run_privileged(args: &[String]) -> ResultType<()> {
@@ -443,7 +528,8 @@ pub(crate) fn run_privileged(args: &[String]) -> ResultType<()> {
     let directory = PrivateDirectory::new(Path::new("/var/tmp"))?;
     let package = directory.0.join(format!("update.{}", kind.format()));
     let _file = copy_verified(Path::new(download), &package, &artifact, Some(caller_uid))?;
-    ensure_no_active_sessions()?;
+    // The user asked for this update and authorized it, so open sessions do not
+    // hold it: the package restarts the service, which ends them.
     let status = kind
         .installer(&package)
         .stdout(Stdio::null())

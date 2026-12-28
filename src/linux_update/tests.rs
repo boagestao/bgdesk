@@ -177,3 +177,38 @@ fn unprivileged_helper_invocations_and_incomplete_arguments_are_rejected() {
     assert!(run_privileged(&[]).is_err());
     assert!(run_privileged(&["package".to_owned()]).is_err());
 }
+
+#[test]
+fn relaunch_waits_for_the_old_process_and_opens_the_new_one_without_its_mount() {
+    let directory = PrivateDirectory::new(&std::env::temp_dir()).unwrap();
+    // A quoted, spaced path must reach the shell as one literal argument.
+    let program = directory.0.join("BGDesk $(touch bad) 'new'.AppImage");
+    let marker = directory.0.join("opened");
+    fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\necho \"${{APPIMAGE-unset}} ${{APPDIR-unset}} $#\" > '{}.tmp'\nmv '{0}.tmp' '{0}'\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut old = Command::new("sleep").arg("60").spawn().unwrap();
+    let mut command = relaunch_command(old.id(), &program);
+    // The service hooks stop every process matching `bgdesk --`.
+    assert!(!format!("{command:?}").contains("bgdesk --"));
+    let mut relaunch = command.spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !marker.exists(),
+        "reopened while the old process was running"
+    );
+    old.kill().unwrap();
+    // Not reaped yet: a zombie must not delay the relaunch.
+    let ended = Instant::now();
+    assert!(relaunch.wait().unwrap().success());
+    #[cfg(target_os = "linux")]
+    assert!(ended.elapsed() < Duration::from_secs(5));
+    old.wait().unwrap();
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "unset unset 0\n");
+}

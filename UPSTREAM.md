@@ -107,7 +107,7 @@ conflitos mantendo as personalizações acima e atualize o manifesto.
 `scripts/update-rustdesk.sh` é um auxiliar de cópia e relatório; seus avisos de
 merge manual devem ser resolvidos antes de finalizar uma atualização.
 O script de branding preserva versões. A base upstream é 1.5.3, enquanto a
-versão do aplicativo é 1.5.4 (Flutter 1.5.4+81), por instrução do usuário; não redefinir a revisão
+versão do aplicativo é 1.5.4-1 (Flutter 1.5.4-1+82), por instrução do usuário; não redefinir a revisão
 nem os locks ao reaplicar branding. A primeira migração é manual.
 
 ## Atualizador assinado

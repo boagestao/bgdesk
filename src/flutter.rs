@@ -2163,7 +2163,9 @@ pub mod sessions {
     /// process alive. The orphaned `io_loop` would otherwise keep answering
     /// `TestDelay`, so the peer never hits its inactivity timeout and the
     /// session stays established with no way to close it.
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ///
+    /// Also used on Linux before an installed update replaces the process.
+    #[cfg(any(target_os = "android", target_os = "ios", target_os = "linux"))]
     pub fn close_all_sessions() -> usize {
         // Release held keys before draining: the release path sends through
         // `get_cur_session()`, which resolves against SESSIONS, so draining
