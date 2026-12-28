@@ -385,7 +385,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-v1-${{ hashFiles('flutter/pubspec.yaml', 'flutter/android/**/*.gradle', 'flutter/android/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-v1-${{ hashFiles('flutter/android/**/*.gradle', 'flutter/android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-v1-
       - name: Fetch Rust sources
         if: matrix.needs_build && matrix.platform != 'linux'

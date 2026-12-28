@@ -151,6 +151,14 @@ class ReuseBuildTests(unittest.TestCase):
             if 'rust-deps-v1-' in line:
                 self.assertIn('res/vcpkg/**', line)
 
+    def test_app_version_is_in_no_cache_key(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/release.yml').read_text()
+        for line in workflow.splitlines():
+            if line.strip().startswith('key:'):
+                self.assertNotIn('pubspec.yaml', line)
+                self.assertNotIn('Cargo.toml', line)
+                self.assertNotIn('outputs.version', line)
+
     def test_bare_app_mislabeled_as_setup_is_rejected_even_with_correct_hash(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
